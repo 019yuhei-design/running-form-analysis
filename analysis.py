@@ -123,6 +123,42 @@ def coaching(samples, condition, total, hz):
     return dict(stats=stats,focus=focus,drill=drill,demo=demo)
 
 
+def feedback(angles, times, hz, condition, coach):
+    """Compare non-overlapping one-second windows, excluding gaps in tracking."""
+    width = max(8, round(hz))
+    windows = []
+    for i in range(0, len(angles)-width+1, width):
+        if times[i+width-1]-times[i] > 1.2:
+            continue
+        low,mid,high = np.percentile(angles[i:i+width],[10,50,90])
+        windows.append((round(float(high-low),1),round(times[i],2),round(float(mid),1)))
+    if not windows:
+        return None
+    best = min(windows)
+    spread,at,mid = best
+    worst = max(windows)
+    if spread<10:
+        good = f"{at:.2f}秒付近では、体幹の傾きの変化幅が{spread:.1f}°。上体の角度をほぼ一定に保てています。"
+    elif len(windows)>1 and worst[0]-spread>=3:
+        good = f"{at:.2f}秒付近は、今回の中で上体の角度が比較的安定した区間です。傾きの変化幅は{spread:.1f}°でした。"
+    else:
+        good = "この映像だけでは、上体の安定した区間を特定できませんでした。"
+        at = None
+    check = None
+    if coach.get('demo')=='march':
+        goal = "左右で膝の動く幅に差が映っています。まず足踏みで左右のリズムをそろえ、逆側から撮っても同じ差が出るか確かめよう。"
+    elif condition=='accel':
+        goal = "加速で上体が起きるのは自然です。歩きから走りに移るとき、足のリズムが急に途切れないか確認しよう。"
+    elif len(windows)>1 and worst[0]>=10 and worst[0]-spread>=3:
+        check = worst[1]
+        goal = f"{check:.2f}秒付近で傾きの変化幅が{worst[0]:.1f}°に広がりました。加速やカメラの揺れの影響もあります。同じ速さの区間で肩に力が入っていないか見比べよう。"
+    elif coach.get('demo')=='skip':
+        goal = "上体に力を入れず、スキップから走りに移っても左右の足音が一定か確かめよう。"
+    else:
+        goal = "足踏みから軽く走り出して、左右の足音がそろうか試そう。次は真横から全身を撮ると脚の動きも見比べられます。"
+    return dict(good=good,goal=goal,at=at,check=check)
+
+
 class Tracker:
     def __init__(self, point):
         self.point = point
@@ -207,10 +243,12 @@ class Run:
         n = len(self.angles)
         ready = n>=max(8,hz)
         lo,mid,hi = np.percentile(self.angles,[10,50,90])
-        return dict(number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
+        coach = coaching(self.samples,condition,n,hz)
+        return dict(tips=feedback(self.angles,self.times,hz,condition,coach),
+                    number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
-                    coach=coaching(self.samples,condition,n,hz))
+                    coach=coach)
 
 
 def observations(poses,frame):

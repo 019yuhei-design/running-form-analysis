@@ -55,6 +55,18 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.lost %}<small>途中で追跡が途切れました</small>{% endif %}
 {% if a.ready %}
 <div class="features">
+<h3>今日の走りを振り返る</h3>
+<div style="background:#e9f3ff;border-left:4px solid #2166ae;padding:12px;border-radius:8px;margin-bottom:10px">
+<strong>良い点</strong>
+<p>{{a.tips.good if a.tips else '連続して映った時間が短く、良い点を判断できませんでした。'}}</p>
+{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">{{a.tips.at}}秒から見返す</button>{% endif %}
+</div>
+<div style="background:#fff3de;border-left:4px solid #c67b17;padding:12px;border-radius:8px">
+<strong>改善点・次の目標</strong>
+<p>{{a.tips.goal if a.tips else '全身が続けて映る場所で、もう一度撮影してみよう。'}}</p>
+{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">{{a.tips.check}}秒から見返す</button>{% endif %}
+</div>
+<small>この動画の約1秒ごとの動きを比較しています。撮影角度やカメラの揺れでも数値は変わります。</small>
 <div style="background:#e6f6f0;padding:16px;border-radius:14px;margin:12px 0">
 <h3>次の練習で試すこと</h3>
 {% from "drills.html" import lesson %}

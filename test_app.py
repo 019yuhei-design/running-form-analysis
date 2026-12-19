@@ -56,6 +56,16 @@ class Tests(unittest.TestCase):
         track_frame(runs,[pose(.3)],frame+255,.2,True)
         self.assertEqual(len(runs),2)
 
+    def test_feedback(self):
+        from analysis import feedback
+        times = [i/20 for i in range(40)]
+        angles = [5,6]*10+[3,19]*10
+        tips = feedback(angles,times,20,'side',{})
+        self.assertEqual((tips['at'],tips['check']),(0,1))
+        self.assertIn('16.0°',tips['goal'])
+        self.assertIsNone(feedback(angles,times,20,'accel',{})['check'])
+        self.assertIsNone(feedback(angles,[i*.25 for i in range(40)],20,'side',{}))
+
     def test_numbers(self):
         from analysis import track_frame
         runs = []
