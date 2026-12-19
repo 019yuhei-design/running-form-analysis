@@ -138,24 +138,24 @@ def feedback(angles, times, hz, condition, coach):
     spread,at,mid = best
     worst = max(windows)
     if spread<10:
-        good = f"{at:.2f}秒付近では、体幹の傾きの変化幅が{spread:.1f}°。上体の角度をほぼ一定に保てています。"
+        good = f"上体の前傾が安定。約1秒間の傾きの差は{spread:.1f}°。"
     elif len(windows)>1 and worst[0]-spread>=3:
-        good = f"{at:.2f}秒付近は、今回の中で上体の角度が比較的安定した区間です。傾きの変化幅は{spread:.1f}°でした。"
+        good = f"この区間は今回の中で上体が比較的安定（傾きの差{spread:.1f}°）。"
     else:
-        good = "この映像だけでは、上体の安定した区間を特定できませんでした。"
+        good = "上体が安定した区間は確認できませんでした。"
         at = None
     check = None
     if coach.get('demo')=='march':
-        goal = "左右で膝の動く幅に差が映っています。まず足踏みで左右のリズムをそろえ、逆側から撮っても同じ差が出るか確かめよう。"
+        goal = "左右の膝の曲げ伸ばしに差。足踏みで左右のリズムを確認。"
     elif condition=='accel':
-        goal = "加速で上体が起きるのは自然です。歩きから走りに移るとき、足のリズムが急に途切れないか確認しよう。"
+        goal = "加速時、腕と脚をそろえてテンポを上げよう。"
     elif len(windows)>1 and worst[0]>=10 and worst[0]-spread>=3:
         check = worst[1]
-        goal = f"{check:.2f}秒付近で傾きの変化幅が{worst[0]:.1f}°に広がりました。加速やカメラの揺れの影響もあります。同じ速さの区間で肩に力が入っていないか見比べよう。"
+        goal = f"上体の前傾角度の差が{worst[0]:.1f}°。肩の力を抜いて走っているか見返そう。"
     elif coach.get('demo')=='skip':
-        goal = "上体に力を入れず、スキップから走りに移っても左右の足音が一定か確かめよう。"
+        goal = "肩の力を抜き、左右の足音をそろえよう。"
     else:
-        goal = "足踏みから軽く走り出して、左右の足音がそろうか試そう。次は真横から全身を撮ると脚の動きも見比べられます。"
+        goal = "足踏みから軽いランへ。左右の足音をそろえよう。"
     return dict(good=good,goal=goal,at=at,check=check)
 
 
@@ -217,6 +217,7 @@ class Run:
         self.joints = []
         self.times = []
         self.ankle_separation = []
+        self.metric_positions = []
 
     def record(self, frame, match):
         pose,xy = match
@@ -249,12 +250,108 @@ class Run:
         ready = n>=max(8,hz)
         lo,mid,hi = np.percentile(self.angles,[10,50,90])
         coach = coaching(self.samples,condition,n,hz)
-        steps = estimate_steps(self.times,self.ankle_separation,hz) if condition in ("side","accel") else None
-        return dict(steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
+        side_view = condition in ("side","accel") or (
+            not condition and np.median([p[4] for p in self.positions])<.68)
+        steps = estimate_steps(self.times,self.ankle_separation,hz) if side_view else None
+        stride = automatic_stride(self.metric_positions,hz) if side_view else None
+        return dict(auto_stride=stride,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
                     coach=coach)
+
+
+def background_shift(previous, current, mask):
+    """Estimate camera translation using background features only."""
+    corners = cv2.goodFeaturesToTrack(previous, maxCorners=100, qualityLevel=.015,
+                                      minDistance=7, mask=mask)
+    if corners is None or len(corners)<12:
+        return None
+    moved, status, _ = cv2.calcOpticalFlowPyrLK(previous,current,corners,None)
+    if moved is None or status is None:
+        return None
+    good = status.ravel()==1
+    before, after = corners[good].reshape(-1,2), moved[good].reshape(-1,2)
+    if len(before)<12:
+        return None
+    transform,inliers = cv2.estimateAffinePartial2D(before,after,method=cv2.RANSAC,
+                                                  ransacReprojThreshold=1.5)
+    if transform is None or inliers is None or inliers.sum()<12 or inliers.mean()<.65:
+        return None
+    if abs(transform[0,0]-1)>.018 or abs(transform[0,1])>.018:
+        return None
+    return transform[:2,2]
+
+
+def pose_metres_per_pixel(world, xy):
+    if world is None or len(world)<33:
+        return None
+    xyz = np.array([(p.x,p.y,p.z) for p in world])
+    ratios = []
+    for a,b in ((11,23),(12,24),(23,25),(24,26),(25,27),(26,28)):
+        delta = xyz[a]-xyz[b]
+        image = np.linalg.norm(xy[a]-xy[b])
+        length = np.linalg.norm(delta[:2])
+        if image>12 and .12<length<.7 and abs(delta[2])<.45*np.linalg.norm(delta):
+            ratios.append(length/image)
+    if len(ratios)<3:
+        return None
+    median = float(np.median(ratios))
+    if np.ptp(np.percentile(ratios,[20,80]))>.4*median:
+        return None
+    return median
+
+
+def automatic_stride(samples, hz):
+    """Use alternating ankle crossings, corrected hip motion and AI metric scale."""
+    if hz<12:
+        return None
+    segments = []
+    segment = []
+    for sample in samples:
+        if sample is None:
+            continue
+        if segment and (sample[0]-segment[-1][0]>2.2/hz or sample[4]!=segment[-1][4]):
+            if segment:
+                segments.append(segment)
+            segment = []
+        if sample is not None:
+            segment.append(sample)
+    if segment:
+        segments.append(segment)
+    estimates = []
+    for segment in segments:
+        if len(segment)<hz*1.3:
+            continue
+        arr = np.asarray(segment)
+        crossings = []
+        previous = 0
+        separation = np.convolve(np.pad(arr[:,3],1,mode="edge"),[.25,.5,.25],mode="valid")
+        for i,value in enumerate(separation):
+            state = 1 if value>.18 else -1 if value<-.18 else 0
+            if state and previous and state!=previous:
+                crossings.append(i)
+            if state:
+                previous = state
+        lengths = []
+        for left,right in zip(crossings,crossings[1:]):
+            dt = arr[right,0]-arr[left,0]
+            if not .12<=dt<=.7:
+                continue
+            scale_values = arr[left:right+1,2]
+            scale = float(np.median(scale_values))
+            if scale<=0 or np.ptp(scale_values)>.30*scale:
+                continue
+            length = (arr[right,1]-arr[left,1])*scale
+            if .25<=abs(length)<=3.0:
+                lengths.append(length)
+        if len(lengths)<4:
+            continue
+        median = float(np.median(lengths))
+        good = [abs(x) for x in lengths if x*median>0 and abs(x-median)<=.30*abs(median)]
+        if len(good)>=4 and len(good)>=.7*len(lengths):
+            estimates.extend(good)
+    return round(float(np.median(estimates)),1) if len(estimates)>=4 else None
 
 
 def estimate_steps(times, separation, hz):
@@ -393,6 +490,9 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
         opts = vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=MODEL_PATH),
             running_mode=vision.RunningMode.VIDEO,num_poses=10)
         count = 0
+        previous_gray = previous_mask = None
+        camera_offset = np.zeros(2)
+        camera_segment = 0
         with vision.PoseLandmarker.create_from_options(opts) as detector:
             i = 0
             while cap.grab():
@@ -409,8 +509,39 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                 frame = cv2.resize(img,shape)
                 small = cv2.resize(frame,size(480 if fast or not count else 720))
                 rgb = mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(small,cv2.COLOR_BGR2RGB))
-                poses = detector.detect_for_video(rgb,round((i-1)*1000/fps)).pose_landmarks
+                detected = detector.detect_for_video(rgb,round((i-1)*1000/fps))
+                poses = detected.pose_landmarks
+                worlds = getattr(detected,"pose_world_landmarks",[])
                 track_frame(runs,poses,frame,count*step/fps,group)
+                gray = cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+                if previous_gray is not None:
+                    shift = background_shift(previous_gray,gray,previous_mask)
+                    if shift is None:
+                        camera_segment += 1
+                        camera_offset[:] = 0
+                    else:
+                        camera_offset += shift
+                mask = np.full(gray.shape,255,np.uint8)
+                for pose in poses:
+                    points = np.asarray([(p.x*shape[0],p.y*shape[1]) for p in pose])
+                    x0,y0 = np.clip(points.min(axis=0)-15,0,[shape[0]-1,shape[1]-1]).astype(int)
+                    x1,y1 = np.clip(points.max(axis=0)+15,0,[shape[0]-1,shape[1]-1]).astype(int)
+                    mask[y0:y1+1,x0:x1+1]=0
+                previous_gray,previous_mask = gray,mask
+                for run in runs:
+                    if not run.times or run.times[-1]!=count*step/fps:
+                        continue
+                    sample = None
+                    if run.ankle_separation[-1] is not None and len(worlds)==len(poses) and poses:
+                        xy = run.joints[-1].astype(float)
+                        pos = xy[[11,12,23,24]].mean(axis=0)
+                        index = min(range(len(poses)),key=lambda j:np.linalg.norm(
+                            pos-np.mean([(poses[j][k].x*shape[0],poses[j][k].y*shape[1]) for k in (11,12,23,24)],axis=0)))
+                        scale = pose_metres_per_pixel(worlds[index],xy)
+                        if scale is not None:
+                            sample=(run.times[-1],float(xy[23:25,0].mean()-camera_offset[0]),
+                                    scale,run.ankle_separation[-1],camera_segment)
+                    run.metric_positions.append(sample)
                 count += 1
 
                 if not group and runs[0].tracker.lost:

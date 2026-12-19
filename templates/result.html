@@ -34,6 +34,8 @@ button{background:#00765e;color:white;cursor:pointer}button:disabled{background:
 .save{display:flex;flex-wrap:wrap;gap:8px}.save input{flex:1;min-width:130px}
 summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 .metrics{background:#eff5fa;padding:12px;border-radius:10px}
+*{box-sizing:border-box}body{background:#0a192b;color:#e4f0f8}.result-card{background:#fff;color:#18334b;border-radius:18px}.container>h1{color:#eff8fc}.container>a{color:#8af1d6}.report-head{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}.report-head span{font:800 12px Arial;letter-spacing:1.6px;color:#00765e}.metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}.metric-tile{background:#ecf3f6;padding:14px;border-radius:14px;display:flex;flex-direction:column}.metric-tile.primary{grid-column:1/-1;background:#102c43;color:#e8f5fd}.metric-tile strong{font-size:clamp(28px,6vw,38px);line-height:1.4;letter-spacing:-1px}.metric-tile.primary strong{font-size:46px;color:#5ceac6}.metric-tile em{font:normal 17px system-ui}.metric-tile span{font-size:12px;opacity:.85}.tip{padding:13px 15px;border-radius:12px;margin:12px 0}.tip p{margin:5px 0}.tip.good{background:#e5f6ef;color:#13563b}.tip.next{background:#fff3d9;color:#624317}.tip button{font-size:13px;min-height:36px;padding:5px 10px;background:white;color:inherit;border:1px solid currentColor}.features small{font-size:12px}
+
 </style>
 {% for r in results %}
 <article class="result-card"><div class="video-box"><h3>{{r.name}}</h3>
@@ -43,7 +45,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <button onclick="removeClip(this)">動画を削除</button>
 <small>30分後に再生期限が切れます。</small>
 <h2>動画の番号から走者を選ぶ</h2>
-<p>番号を押すと、その人の走りと登録ボタンが表示されます。短い見失いの後も同じ番号で追跡します。重なりが長いと別番号になることがあります。観客が含まれる場合もあります。</p>
+<p>映像と同じ番号を選択。</p>
 {% if r.limit %}<p>追跡上限に達しました。短い動画をお試しください。</p>{% endif %}
 <div class="picker" style="display:flex;gap:8px;flex-wrap:wrap">
 {% for a in r.runners %}<button type="button" aria-pressed="{{'true' if loop.first else 'false'}}" onclick="pick(this,{{loop.index0}},{{a.start}})" style="border-bottom:5px solid {{a.color}}">{{a.number}}番</button>{% endfor %}
@@ -55,42 +57,26 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.lost %}<small>途中で追跡が途切れました</small>{% endif %}
 {% if a.ready %}
 <div class="features">
-<h3>今日の走りを振り返る</h3>
-<div style="background:#e9f3ff;border-left:4px solid #2166ae;padding:12px;border-radius:8px;margin-bottom:10px">
-<strong>良い点</strong>
-<p>{{a.tips.good if a.tips else '連続して映った時間が短く、良い点を判断できませんでした。'}}</p>
-{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">{{a.tips.at}}秒から見返す</button>{% endif %}
+<div class="report-head"><span>RUN REPORT</span><h3>今回の走り</h3></div>
+<div class="metric-grid">
+<div class="metric-tile primary"><small>ストライド · 1歩（AI推定）</small><strong>{{'%.1f'|format(a.auto_stride) if a.auto_stride else '—'}}<em> m</em></strong><span>{% if a.auto_stride %}2歩分 約{{'%.1f'|format(a.auto_stride*2)}}m{% else %}横から全身を映すと測定しやすくなります{% endif %}</span></div>
+<div class="metric-tile"><small>上体の前傾角度</small><strong>{{a.lean}}<em> °</em></strong><span>画面の垂直線からの傾き</span></div>
+<div class="metric-tile"><small>追跡できた時間</small><strong>{{a.duration}}<em> 秒</em></strong><span>動画内の分析区間</span></div>
 </div>
-<div style="background:#fff3de;border-left:4px solid #c67b17;padding:12px;border-radius:8px">
-<strong>改善点・次の目標</strong>
-<p>{{a.tips.goal if a.tips else '全身が続けて映る場所で、もう一度撮影してみよう。'}}</p>
-{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">{{a.tips.check}}秒から見返す</button>{% endif %}
-</div>
-<small>この動画の約1秒ごとの動きを比較しています。撮影角度やカメラの揺れでも数値は変わります。</small>
-<div style="background:#e6f6f0;padding:16px;border-radius:14px;margin:12px 0">
-<h3>次の練習で試すこと</h3>
-
-{% if a.coach.drill %}
-<strong>{{a.coach.focus}}</strong><p>{{a.coach.drill}}</p>
-{% else %}
-<strong>足を切り替えるリズムを練習しよう</strong>
-<p>その場で小さく足踏みし、左右の足音をそろえます。そのリズムで軽く前に進み、短い距離を走ってみましょう。</p>
-<small>一般的な練習例です。{{a.coach.note}}</small>
-{% endif %}
-<p>準備運動の後、指導者と無理のない速さで試してください。痛みが出たら中止してください。</p>
-</div>
-<h3>動きに関わる筋肉</h3>
-<p>膝を曲げるときはもも裏のハムストリングス、伸ばすときはもも前の大腿四頭筋が働きます。動画だけではどの筋肉が弱いかは分かりません。</p>
-<h3>今回の走り</h3>
+{% if a.auto_stride %}<small>AIが推定した身体の大きさと背景の動きから算出。実測との誤差があります。</small>{% else %}<small>映像の条件や背景の動きにより歩幅を推定できない場合があります。</small>{% endif %}
+<div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
+<div class="tip next"><strong>↗ 次に意識すること</strong><p>{{a.tips.goal if a.tips else '全身が映るように撮影しよう。'}}</p>{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">この場面を見る</button>{% endif %}</div>
+<details><summary>おすすめ練習と測定の詳細</summary>
+<p>{{a.coach.drill if a.coach.drill else '小さく足踏みして左右の足音をそろえ、軽いランに移ろう。'}}</p>
+<p>準備運動をして指導者と無理なく試してください。痛みが出たら中止してください。</p>
 {% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
-<p class="metrics">体幹の傾き {{a.lean}}°　変化幅 {{a.spread}}°</p>
-{% if a.peers %}<p>同じ時間帯に映った他の{{a.peers}}人の中央値と比べて、体幹の傾きは{% if a.difference==0 %}同じです。{% else %}{{a.difference|abs}}°{{'大きく' if a.difference>0 else '小さく'}}映っています。{% endif %} 撮影角度で変わるため、走力の評価には使えません。</p>{% endif %}
-<p>画面の垂直線からの傾きは、{% if a.spread >= 10 %}この区間で10°以上変化しています。加速やカメラの動きも確認しましょう。{% else %}この区間では変化幅が10°未満でした。{% endif %}</p>
-</div>
-<form class="save" data-phase="{{r.phase}}" data-number="{{a.number}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
+<p>上体の前傾角度の変化幅は{{a.spread}}°。肩と腰を結ぶ線の傾きが、測定区間内でどのくらい変わったかを表します。撮影角度や加速でも変わります。</p>
+<p>膝の動きに関わる筋肉は、もも裏のハムストリングスともも前の大腿四頭筋です。筋力不足は動画から判断できません。</p>
+</details></div>
+<form class="save" data-phase="{{r.phase}}" data-auto-stride="{{a.auto_stride or ''}}" data-number="{{a.number}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
 <input maxlength="32" placeholder="ニックネーム（任意）" aria-label="ニックネーム">
-<section class="stride" style="width:100%;background:#eff5fa;padding:16px;border-radius:12px">
-<h3>ストライド測定</h3>
+<details class="stride" style="width:100%;background:#eff5fa;padding:10px;border-radius:12px">
+<summary>実測値で補正する（任意）</summary>
 {% if a.steps %}
 <p>{{a.steps.start}}〜{{a.steps.end}}秒の区間で、推定{{a.steps.count}}歩。区間の距離（m）を入力すると歩幅を推定します。</p>
 <button type="button" onclick="replay(this,{{a.steps.start}})">測定区間を確認</button>
@@ -107,7 +93,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 </div>
 <p class="stride-status" role="status">距離と歩数から計算します。</p>
 <small>撮影映像だけでは距離の尺度が分からないため、同じ区間の実測距離を入力します。推定歩数は足の切り替えを数えた目安です。2歩分は1歩の平均値×2です。</small>
-</section>
+</details>
 <details style="width:100%"><summary>タイムも記録する（任意）</summary>
 <p>同じニックネーム・距離・計測方法の前回記録と比較します。動画の長さではなく、実際に測った秒数を入力してください。</p>
 <label>距離（m）<input type="number" min="1" max="100000" class="distance" placeholder="100"></label>
