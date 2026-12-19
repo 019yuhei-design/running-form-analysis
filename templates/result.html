@@ -68,19 +68,22 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% set li=a.instant.left_to_right %}
 {% set ri=a.instant.right_to_left %}
 {% set either=a.instant.either %}
-{% set primary_step=left or right %}
+{% set contacts=a.contacts|default({}) %}
+{% set use_right=(right and 'right_to_left' in contacts and 'left_to_right' not in contacts) or (not left and (right or (not li and ri))) %}
+{% set primary_step=right if use_right and right else left or right %}
 {% set primary_instant=li or ri or either if not primary_step else none %}
-{% set use_right=not left and (right or (not li and ri)) %}
+{% set contact=contacts.get('right_to_left' if use_right else 'left_to_right') %}
 <div style="font-size:13px;font-weight:800;color:#fddc99;margin-bottom:8px">AI参考値・実測ではありません</div>
-<small>{% if primary_step %}ストライド（{{'右足の着地 → 次の左足の着地' if use_right else '左足の着地 → 次の右足の着地'}}）{% elif primary_instant %}{{'右足が前の瞬間の開き幅' if li else '左足が前の瞬間の開き幅' if ri else '両足の水平距離'}}（参考）{% else %}ストライド{% endif %}</small>
-<strong>{% if primary_step %}約 <span data-ai-m="{{primary_step}}">{{'%.1f'|format(primary_step)}}</span><em> m</em>{% elif primary_instant %}約 <span data-ai-m="{{primary_instant.value}}">{{'%.1f'|format(primary_instant.value)}}</span><em> m</em>{% else %}測定できず{% endif %}</strong>
-<div class="step-demo"><div class="step-foot">{{'右足' if use_right else '左足'}}</div><div class="step-line"><span>← {{'着地間の距離' if primary_step else 'その瞬間の足幅'}} →</span></div><div class="step-foot right">{{'左足' if use_right else '右足'}}</div></div>
-<span>{% if primary_step %}{{a.direction_method.right_to_left if use_right else a.direction_method.left_to_right}}によるAI推定（誤差あり）{% elif primary_instant %}{{primary_instant.time}}秒の1コマから算出。着地間の距離とは異なる参考値です。{% else %}{{a.stride_reason}}{% endif %}</span>
-{% if not primary_step and primary_instant %}<button type="button" onclick="replay(this,{{primary_instant.time}})">この瞬間を見る</button>{% endif %}
-<div class="opposite"><span>左足の着地 → 右足の着地</span><b>{% if left %}約 <span data-ai-m="{{left}}">{{'%.1f'|format(left)}}</span> m{% else %}未検出{% endif %}</b></div>
-<div class="opposite"><span>右足の着地 → 左足の着地</span><b>{% if right %}約 <span data-ai-m="{{right}}">{{'%.1f'|format(right)}}</span> m{% else %}未検出{% endif %}</b></div>
-{% for key,value in a.side_reference.items() %}{% if a.direction_method.get(key) != "真横に近い区間の着地移動" %}<small style="margin-top:8px">真横に近い区間の参考：{{"左→右" if key=="left_to_right" else "右→左"}} 約<span data-ai-m="{{value}}">{{'%.1f'|format(value)}}</span>m</small>{% endif %}{% endfor %}
-{% if a.stride_uncertain %}<p style="background:#593e29;color:#fff0cb;padding:10px;border-radius:7px;font-size:13px">左右の参考値の差が大きいため、今回のストライドは信頼性が低いです。走り方の判断に使わず、実測で確かめてください。</p>{% endif %}
+<small>ストライド（{{'右足の着地 → 次の左足の着地' if use_right else '左足の着地 → 次の右足の着地'}}）</small>
+<strong>{% if primary_step %}約 <span data-ai-m="{{primary_step}}">{{'%.1f'|format(primary_step)}}</span><em> m</em>{% else %}測定保留{% endif %}</strong>
+<div class="step-demo"><div class="step-foot">{{'右足' if use_right else '左足'}}</div><div class="step-line"><span>← 着地間の距離 →</span></div><div class="step-foot right">{{'左足' if use_right else '右足'}}</div></div>
+<span>{% if contact %}接地候補を複数フレームで確認（{{contact.count}}回）{% elif primary_step %}接地を十分に確認できなかったため概算です。{% else %}{{a.stride_reason}}{% endif %}</span>
+{% if contact %}<small style="margin-top:8px">確認した距離の範囲：約<span data-ai-m="{{contact.low}}">{{'%.1f'|format(contact.low)}}</span>〜<span data-ai-m="{{contact.high}}">{{'%.1f'|format(contact.high)}}</span>m</small><button type="button" onclick="replay(this,{{contact.start}})">着地の場面を見る</button>{% endif %}
+{% if not primary_step and primary_instant %}<p style="font-size:13px">瞬間の足の開き幅（参考） 約<span data-ai-m="{{primary_instant.value}}">{{'%.1f'|format(primary_instant.value)}}</span>m。着地間の距離は測定できませんでした。</p><button type="button" onclick="replay(this,{{primary_instant.time}})">この瞬間を見る</button>{% endif %}
+<div class="opposite"><span>左足の着地 → 右足の着地{% if left %}<br><small>{{'接地候補を確認' if 'left_to_right' in contacts else '概算'}}</small>{% endif %}</span><b>{% if left %}約 <span data-ai-m="{{left}}">{{'%.1f'|format(left)}}</span> m{% else %}未検出{% endif %}</b></div>
+<div class="opposite"><span>右足の着地 → 左足の着地{% if right %}<br><small>{{'接地候補を確認' if 'right_to_left' in contacts else '概算'}}</small>{% endif %}</span><b>{% if right %}約 <span data-ai-m="{{right}}">{{'%.1f'|format(right)}}</span> m{% else %}未検出{% endif %}</b></div>
+{% for key,value in a.side_reference.items() %}{% if key not in contacts and a.direction_method.get(key) != "真横に近い区間の着地移動" %}<small style="margin-top:8px">真横に近い区間の参考：{{"左→右" if key=="left_to_right" else "右→左"}} 約<span data-ai-m="{{value}}">{{'%.1f'|format(value)}}</span>m</small>{% endif %}{% endfor %}
+{% if a.stride_uncertain %}<p style="background:#593e29;color:#fff0cb;padding:10px;border-radius:7px;font-size:13px">{% if a.stride_disagreement %}左右の推定値の差が大きく、再確認が必要です。{% else %}片側または両側の接地確認が不足しています。{% endif %}今回の値は参考として扱ってください。</p>{% endif %}
 {% if not left and li and primary_instant != li %}<small>右足が前の瞬間の足幅 約<span data-ai-m="{{li.value}}">{{'%.1f'|format(li.value)}}</span>m</small>{% endif %}
 {% if not right and ri and primary_instant != ri %}<small>左足が前の瞬間の足幅 約<span data-ai-m="{{ri.value}}">{{'%.1f'|format(ri.value)}}</span>m</small>{% endif %}
 <div class="height-calibration" style="border-top:1px solid #44617a;margin-top:14px;padding-top:12px">
@@ -109,7 +112,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <small>準備運動後に指導者と無理なく行ってください。痛みが出たら中止しましょう。練習例の参考：<a href="https://worldathletics.org/personal-best/performance/jereem-richards-games-drills-develop-speed" target="_blank" rel="noopener noreferrer">World Athletics</a></small>
 </section>
 <details><summary>測定の詳しい説明</summary>
-{% if a.auto_stride %}<p>左右を合わせた平均1歩の概算は{{a.auto_stride}}mです。</p>{% endif %}
+{% if a.directional.left_to_right and a.directional.right_to_left and a.auto_stride %}<p>左右を合わせた平均1歩の概算は{{'%.1f'|format(a.auto_stride)}}mです。</p>{% endif %}
 
 <p>準備運動をして指導者と無理なく試してください。痛みが出たら中止してください。</p>
 {% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
