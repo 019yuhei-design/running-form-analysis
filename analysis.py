@@ -215,7 +215,7 @@ def analyze_video(
     if not os.path.exists(MODEL_PATH):
 
         raise Exception(
-            "pose_landmarker_full.task が見つかりません。\n"
+            "pose_landmarker_lite.task が見つかりません。\n"
             f"現在探している場所:\n{MODEL_PATH}"
         )
 
@@ -255,8 +255,20 @@ def analyze_video(
 
 
     # ----------------------------------
-    # 出力動画
+    # 出力動画（スマホの高解像度動画を軽量化）
     # ----------------------------------
+
+    # 骨格検出は従来どおり最大幅640pxで行う。
+    # 保存動画は長辺を最大1280pxにして、4Kなどの動画の
+    # エンコード負荷とファイルサイズを抑える。
+    max_output_dimension = 1280
+    output_scale = min(
+        1.0,
+        max_output_dimension / max(width, height)
+    )
+
+    output_width = max(2, int(width * output_scale) // 2 * 2)
+    output_height = max(2, int(height * output_scale) // 2 * 2)
 
     fourcc = cv2.VideoWriter_fourcc(
         *"mp4v"
@@ -266,7 +278,7 @@ def analyze_video(
         output_path,
         fourcc,
         fps,
-        (width, height)
+        (output_width, output_height)
     )
 
 
@@ -338,6 +350,17 @@ def analyze_video(
 
                 break
 
+            # 出力用フレームを最大1280pxに縮小する。
+            # 解析用フレームは元の画質から従来どおり別に作る。
+            if (frame.shape[1] != output_width or
+                    frame.shape[0] != output_height):
+                output_frame = cv2.resize(
+                    frame,
+                    (output_width, output_height),
+                    interpolation=cv2.INTER_AREA
+                )
+            else:
+                output_frame = frame.copy()
 
             # --------------------------
             # 時間
@@ -416,7 +439,7 @@ def analyze_video(
 
                 # 骨格を描画
                 draw_skeleton(
-                    frame,
+                    output_frame,
                     landmarks
                 )
 
@@ -455,7 +478,7 @@ def analyze_video(
 
                 cv2.putText(
 
-                    frame,
+                    output_frame,
 
                     f"Trunk: {trunk_angle:.1f} deg",
 
@@ -475,7 +498,7 @@ def analyze_video(
 
                 cv2.putText(
 
-                    frame,
+                    output_frame,
 
                     f"Trunk: {trunk_angle:.1f} deg",
 
@@ -498,7 +521,7 @@ def analyze_video(
             # ==================================
 
             out.write(
-                frame
+                output_frame
             )
 
 
