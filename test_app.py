@@ -66,6 +66,26 @@ class Tests(unittest.TestCase):
         self.assertIsNone(feedback(angles,times,20,'accel',{})['check'])
         self.assertIsNone(feedback(angles,[i*.25 for i in range(40)],20,'side',{}))
 
+    def test_reconnect_after_longer_gap(self):
+        from analysis import track_frame
+        runs = []
+        frame = np.zeros((200,200,3),np.uint8)
+        track_frame(runs,[pose(.3)],frame,0,True)
+        track_frame(runs,[],frame,.8,True)
+        track_frame(runs,[pose(.31)],frame,1.1,True)
+        self.assertEqual(len(runs),1)
+        self.assertEqual(len(runs[0].times),2)
+
+    def test_step_estimate(self):
+        from analysis import estimate_steps
+        times = np.arange(120)/30
+        samples = np.sin(2*np.pi*1.8*times)
+        result = estimate_steps(times,samples,30)
+        self.assertIsNotNone(result)
+        self.assertGreaterEqual(result['count'],10)
+        self.assertIsNone(estimate_steps(times,[0]*120,30))
+        self.assertIsNone(estimate_steps(times,[None]*120,30))
+
     def test_numbers(self):
         from analysis import track_frame
         runs = []
