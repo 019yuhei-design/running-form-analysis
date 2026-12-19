@@ -43,7 +43,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <button onclick="removeClip(this)">動画を削除</button>
 <small>30分後に再生期限が切れます。</small>
 <h2>動画の番号から走者を選ぶ</h2>
-<p>番号を押すと、その人の走りと登録ボタンが表示されます。番号は動画ごとに付き、追跡が途切れると同じ人に別の番号が付くことがあります。観客が含まれる場合もあります。</p>
+<p>番号を押すと、その人の走りと登録ボタンが表示されます。短い見失いの後も同じ番号で追跡します。重なりが長いと別番号になることがあります。観客が含まれる場合もあります。</p>
 {% if r.limit %}<p>追跡上限に達しました。短い動画をお試しください。</p>{% endif %}
 <div class="picker" style="display:flex;gap:8px;flex-wrap:wrap">
 {% for a in r.runners %}<button type="button" aria-pressed="{{'true' if loop.first else 'false'}}" onclick="pick(this,{{loop.index0}},{{a.start}})" style="border-bottom:5px solid {{a.color}}">{{a.number}}番</button>{% endfor %}
@@ -55,16 +55,32 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.lost %}<small>途中で追跡が途切れました</small>{% endif %}
 {% if a.ready %}
 <div class="features">
+<div style="background:#e6f6f0;padding:16px;border-radius:14px;margin:12px 0">
+<h3>次の練習で試すこと</h3>
+{% if a.coach.drill %}
+<strong>{{a.coach.focus}}</strong><p>{{a.coach.drill}}</p>
+{% else %}
+<strong>足を切り替えるリズムを練習しよう</strong>
+<p>その場で小さく足踏みし、左右の足音をそろえます。そのリズムで軽く前に進み、短い距離を走ってみましょう。</p>
+<small>一般的な練習例です。{{a.coach.note}}</small>
+{% endif %}
+<p>準備運動の後、指導者と無理のない速さで試してください。痛みが出たら中止してください。</p>
+</div>
+<h3>動きに関わる筋肉</h3>
+<p>膝を曲げるときはもも裏のハムストリングス、伸ばすときはもも前の大腿四頭筋が働きます。動画だけではどの筋肉が弱いかは分かりません。</p>
+<h3>今回の走り</h3>
+{% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
 <p class="metrics">体幹の傾き {{a.lean}}°　変化幅 {{a.spread}}°</p>
 {% if a.peers %}<p>同じ時間帯に映った他の{{a.peers}}人の中央値と比べて、体幹の傾きは{% if a.difference==0 %}同じです。{% else %}{{a.difference|abs}}°{{'大きく' if a.difference>0 else '小さく'}}映っています。{% endif %} 撮影角度で変わるため、走力の評価には使えません。</p>{% endif %}
 <p>画面の垂直線からの傾きは、{% if a.spread >= 10 %}この区間で10°以上変化しています。加速やカメラの動きも確認しましょう。{% else %}この区間では変化幅が10°未満でした。{% endif %}</p>
-{% if a.coach.stats %}<p>{{a.coach.stats}}</p><strong>{{a.coach.focus}}</strong>
-<p>膝の動きに関わる筋肉は、もも裏のハムストリングスともも前の大腿四頭筋です。筋力不足は動画から判断できません。</p>
-<p>次の練習　{{a.coach.drill}} 準備運動をして指導者と試し、痛みが出たら中止してください。</p>
-{% else %}<p>{{a.coach.note}}</p>{% endif %}
 </div>
 <form class="save" data-phase="{{r.phase}}" data-number="{{a.number}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
 <input maxlength="32" placeholder="ニックネーム（任意）" aria-label="ニックネーム">
+<details style="width:100%"><summary>タイムも記録する（任意）</summary>
+<p>同じニックネーム・距離・計測方法の前回記録と比較します。動画の長さではなく、実際に測った秒数を入力してください。</p>
+<label>距離（m）<input type="number" min="1" max="100000" class="distance" placeholder="100"></label>
+<label>タイム（秒）<input type="number" min="0.01" max="86400" step="0.01" class="seconds" placeholder="秒数"></label>
+<select aria-label="計測方法"><option>手動計測</option><option>電動計時</option><option>動画計測</option></select></details>
 <button>{{a.number}}番を登録</button><output role="status"></output>
 </form>
 {% else %}<p>追跡時間が短いため、特徴の表示と登録を保留しました。</p>{% endif %}

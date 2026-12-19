@@ -34,6 +34,28 @@ class Tests(unittest.TestCase):
         self.assertIn('左脚',coaching([[80,80],[110,150]]*10,'side',20,15)['focus'])
         self.assertIn('加速',coaching([[80,80],[150,150]]*10,'accel',20,15)['focus'])
 
+    def test_gap_and_duplicate(self):
+        from analysis import track_frame
+        runs = []
+        for i in range(40):
+            x = .2+i*.01
+            people = [] if 10<=i<15 else [pose(x)]
+            if i==20:
+                people.append(pose(x+.003))
+            track_frame(runs,people,np.zeros((200,200,3),np.uint8),i/20,True)
+        self.assertEqual(len(runs),1)
+        self.assertEqual(len(runs[0].times),35)
+        self.assertEqual(runs[0].summary('side',20)['duration'],2)
+
+    def test_distinct_runner_after_gap(self):
+        from analysis import track_frame
+        runs = []
+        frame = np.zeros((200,200,3),np.uint8)
+        track_frame(runs,[pose(.3)],frame,0,True)
+        track_frame(runs,[],frame,.1,True)
+        track_frame(runs,[pose(.3)],frame+255,.2,True)
+        self.assertEqual(len(runs),2)
+
     def test_numbers(self):
         from analysis import track_frame
         runs = []
