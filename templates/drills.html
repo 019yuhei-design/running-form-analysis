@@ -1,8 +1,15 @@
 {% macro lesson(key) %}
 {% set title = {'march':'足踏みから軽いラン','accel':'歩きから加速','skip':'スキップからラン'}[key] %}
+{% set benefits = {
+'march':('腕と反対側の脚を一緒に動かし、左右の足を一定の間隔で切り替える練習です。','足踏みから前に進むときも、左右の足音が同じ間隔で続くか聞いてみよう。'),
+'accel':('一歩ずつ地面を押しながら、歩く動きから走る動きへ滑らかに移る感覚を養います。','歩きから走りに変わる瞬間も、腕と脚のテンポを少しずつ上げられるか見てみよう。'),
+'skip':('片脚で軽く弾むタイミングと、反対の膝を前に運ぶタイミングを合わせる練習です。','右・右、左・左と弾んだ後、余分に跳ねずに左右交互のランへ移れるか試そう。')
+} %}
 <figure style="margin:14px 0">
 <figcaption style="margin-bottom:6px;font-weight:bold">{{title}} · 18秒</figcaption>
+<p><b>期待できる効果</b><br>{{benefits[key][0]}}</p>
 <video aria-label="{{title}}のお手本" style="width:100%;display:block;aspect-ratio:16/9;background:#0a1c30;border-radius:12px" playsinline controls preload="none" src="{{url_for('static',filename='drills/'+key+'.mp4')}}"></video>
 <small>0秒 お手本　6秒 スロー　12秒 軽いランへ<br>音に合わせて、水色の右脚と灰色の左脚を動かそう。</small>
+<p><b>できたかチェック</b><br>{{benefits[key][1]}}</p>
 </figure>
 {% endmacro %}
