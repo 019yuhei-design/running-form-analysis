@@ -13,10 +13,11 @@
     <meta property="og:title" content="sprintanalyzer">
     <meta property="og:description" content="走っている動画からフォームをチェック。スマホ・パソコンで使えるランニング解析アプリ。">
     <meta property="og:url" content="https://running-form-analysis-1.onrender.com/">
-    <meta name="theme-color" content="#1769aa">
+    <meta property="og:image" content="https://running-form-analysis-1.onrender.com/static/examples/skeleton.webp">
+    <meta name="theme-color" content="#0a192b">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#132c44;font:16px/1.6 system-ui,sans-serif}
-main{max-width:760px;margin:auto;padding:22px 14px 56px}
+main{max-width:1000px;margin:auto;padding:22px 14px 56px}
 h1{letter-spacing:-1.4px;font:italic 900 29px Arial;margin:0 0 20px}h1 span{color:#00765e}
 form{background:white;padding:clamp(14px,4vw,30px);border-radius:20px;box-shadow:0 6px 32px #0c31500a}
 h2{font-size:20px;margin:0 0 12px}p{margin:10px 0}.note,summary{font-size:14px;color:#486179}
@@ -40,7 +41,20 @@ label{display:block;font-weight:650;margin:14px 0 6px}summary{cursor:pointer;pad
 .keys{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin-bottom:10px}.keys button{padding:10px 0;font-size:20px}.keys button:hover{background:#00765e}button:disabled{opacity:.6}.mast{display:flex;justify-content:space-between;align-items:center;margin:0 0 22px}.mast h1{margin:0;font-size:28px}.mast a{color:#9ff5db;font-weight:bold;text-decoration:none}
 body{background:#0a192b;color:#f1f7fc}
 h1 span{color:#51eac3}
-.hero{padding:22px 4px 28px;border-bottom:1px solid #29445d;margin-bottom:22px}
+.hero{padding:16px 4px 30px;border-bottom:1px solid #29445d;margin-bottom:22px;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:26px}
+.hero-visual{margin:0;border:1px solid #29465c;border-radius:18px;overflow:hidden;background:#102c43}
+.hero-visual img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain}
+.hero-visual figcaption{font-size:13px;color:#c1d5e5;padding:10px 14px}
+.hero-cta{display:inline-block;text-decoration:none;color:#072d26;background:#51eac3;font-weight:800;padding:13px 22px;border-radius:10px;margin:14px 0 0}
+.example-section{margin:28px 0;padding:0;background:transparent;border-radius:0;overflow:visible}
+.example-section h2{font-size:24px}.example-section>p{color:#b6cedd;font-size:14px}
+.examples-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.example-card{margin:0;min-width:0;background:#153047;border:1px solid #325267;border-radius:16px;overflow:hidden;padding:14px}
+.example-card.wide{grid-column:1/-1}
+.example-card img{width:100%;height:auto;display:block;border-radius:10px}
+.example-card h3{font-size:17px;color:#e9f7fd;margin:0 0 12px}.example-card figcaption{font-size:13px;color:#c2d9e7;margin:9px 0 0}
+.example-card a:focus-visible,.hero-cta:focus-visible{outline:3px solid #62e6cf}
+@media(max-width:650px){.hero{grid-template-columns:1fr;gap:18px;padding-top:5px}.hero-visual{max-width:460px}.hero h2{font-size:36px}.examples-grid{grid-template-columns:1fr}.example-card.wide{grid-column:auto}.example-section h2{font-size:21px}}
 .hero .eyebrow{font:700 12px Arial;letter-spacing:2.3px;color:#51eac3;margin:0 0 14px}
 .hero h2{font-size:clamp(32px,7vw,52px);line-height:1.3;letter-spacing:-1.6px;margin:0 0 14px;font-weight:900}
 .hero p{color:#c1d5e5}.hero-tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}.hero-tags span{font-size:13px;border:1px solid #34546c;padding:6px 10px;border-radius:40px;color:#d8ebf5}
@@ -51,13 +65,18 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 </style></head>
 <body><main>
 <header class="mast"><h1>sprint<span>analyzer</span></h1><a href="/guide">使い方 ↗</a></header>
-<div class="hero">
+<div class="hero"><div>
 <p class="eyebrow">SPRINT FORM ANALYSIS</p>
 <h2>速くなるための<br>一歩を、見つけよう。</h2>
 <p>走る動画からAIがフォームを分析。</p>
 <div class="hero-tags"><span>骨格追跡</span><span>改善ポイント</span><span>走りの記録</span></div>
+<a class="hero-cta" href="#analyze-form">動画を分析する ↓</a>
 </div>
-<form action="/analyze" method="POST" enctype="multipart/form-data">
+<figure class="hero-visual">
+<img src="{{url_for('static',filename='examples/runner.webp')}}" width="329" height="247" alt="実際の短距離走の動画に黄色の骨格線と走者番号を重ねた解析例">
+<figcaption>実際の解析画面から · 走者の骨格とフォームを確認</figcaption>
+</figure></div>
+<form id="analyze-form" action="/analyze" method="POST" enctype="multipart/form-data">
 <h2>動画で走りを分析する</h2>
 <input id="videos" name="videos" type="file" accept="video/*" multiple required>
 <p class="note">動画を選ぶ → 全員を分析 → 自分の番号を選ぶ<br>最大30秒・4本・合計120MB</p>
@@ -78,6 +97,15 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <p id="state" role="status"></p></div>
 <details><summary>動画の取り扱い</summary><p class="note">使用許可のある動画を送信してください。元動画は処理後に削除します。結果の再生期限は30分です。</p></details>
 </form>
+<section class="example-section" aria-label="解析結果の紹介">
+<h2>分析すると、こんなことがわかる</h2>
+<p>実際の解析をもとにしたサンプルです。画像を押すと拡大して確認できます。</p>
+<div class="examples-grid">
+<figure class="example-card wide"><h3>01　動きの流れを骨格で見る</h3><a href="{{url_for('static',filename='examples/skeleton.webp')}}" target="_blank" rel="noopener"><img src="{{url_for('static',filename='examples/skeleton.webp')}}" width="900" height="430" loading="lazy" alt="走行中の3つの場面から取り出した骨格の動き"></a><figcaption>脚の切り替えや腕振り、上体の姿勢を動画で振り返れます。</figcaption></figure>
+<figure class="example-card"><h3>02　ストライド・前傾の結果</h3><a href="{{url_for('static',filename='examples/result.webp')}}" target="_blank" rel="noopener"><img src="{{url_for('static',filename='examples/result.webp')}}" loading="lazy" alt="ストライドのAI参考値、身長補正、上体の前傾を表示した実際の結果カード"></a><figcaption>走者ごとに歩幅を推定。身長による補正もできます。</figcaption></figure>
+<figure class="example-card"><h3>03　自分に合った練習メニュー</h3><a href="{{url_for('static',filename='examples/training.webp')}}" target="_blank" rel="noopener"><img src="{{url_for('static',filename='examples/training.webp')}}" loading="lazy" alt="接地・足の戻し方を課題とした個別練習の実際の結果カード"></a><figcaption>観察した特徴に応じた練習、手順、回数、次回のチェックポイントを確認。</figcaption></figure>
+</div>
+</section>
 {% include 'feedback.html' %}
 {% include 'registry.html' %}</main>
 <script>
@@ -130,3 +158,4 @@ form.onsubmit=async e=>{
  }
 }
 </script></body></html>
+
