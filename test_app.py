@@ -86,6 +86,25 @@ class Tests(unittest.TestCase):
         self.assertIsNone(estimate_steps(times,[0]*120,30))
         self.assertIsNone(estimate_steps(times,[None]*120,30))
 
+    def test_posture_feedback(self):
+        from analysis import posture_feedback
+        self.assertEqual(posture_feedback([(12,.2)]*20,True,"accel")["label"],"前傾を保てています")
+        self.assertEqual(posture_feedback([(-12,-.2)]*20,True,"side")["label"],"前傾を保てています")
+        self.assertEqual(posture_feedback([(0,.2)]*20,True,"side")["label"],"上体はほぼ直立")
+        self.assertEqual(posture_feedback([(12,.2)]*20,False,"")["label"],"判定保留")
+
+    def test_stance_stride(self):
+        from analysis import stance_stride
+        samples = []
+        for i in range(120):
+            t=i/30
+            phase=t*2*np.pi*1.5
+            x=80*np.sin(phase)
+            y=100 if np.cos(phase)<0 else 70
+            samples.append((t,x,y,-x,170-y,.01,50,.2))
+        self.assertIsNotNone(stance_stride(samples,30))
+        self.assertIsNone(stance_stride([(t,0,y,0,z,s,q,f) for t,x,y,v,z,s,q,f in samples],30))
+
     def test_automatic_stride(self):
         from analysis import automatic_stride
         samples = [(i/30, i/30*400, .01, np.sin(i/30*2*np.pi*1.5), 0)

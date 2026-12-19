@@ -218,6 +218,8 @@ class Run:
         self.times = []
         self.ankle_separation = []
         self.metric_positions = []
+        self.foot_samples = []
+        self.forward_samples = []
 
     def record(self, frame, match):
         pose,xy = match
@@ -234,6 +236,10 @@ class Run:
 
         dx,dy = xy[11:13].mean(0)-xy[23:25].mean(0)
         self.angles.append(math.degrees(math.atan2(abs(dx),-dy)))
+        toe_vectors = [xy[j+2,0]-xy[j,0] for j in (29,30)
+                       if min(pose[k].visibility for k in (j,j+2))>=.5]
+        forward = float(np.median(toe_vectors)/scale) if toe_vectors else None
+        self.forward_samples.append((math.degrees(math.atan2(dx,-dy)),forward))
         knees = []
         for j in (23,24):
             if min(pose[k].visibility for k in (j,j+2,j+4))<.5:
@@ -254,11 +260,103 @@ class Run:
             not condition and np.median([p[4] for p in self.positions])<.68)
         steps = estimate_steps(self.times,self.ankle_separation,hz) if side_view else None
         stride = automatic_stride(self.metric_positions,hz) if side_view else None
-        return dict(auto_stride=stride,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
+        method = "映像の移動距離"
+        if stride is None and side_view:
+            stride = stance_stride(self.foot_samples,hz)
+            method = "接地中の脚の動き"
+        posture = posture_feedback(self.forward_samples, side_view, condition)
+        return dict(auto_stride=stride,stride_method=method,posture=posture,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
                     coach=coach)
+
+
+def posture_feedback(samples, side_view, condition):
+    if not side_view:
+        return dict(label="判定保留", message="横から撮ると、進行方向への上体の傾きが分かります。")
+    valid = [(angle,direction) for angle,direction in samples
+             if direction is not None and abs(direction)>.075]
+    if len(valid)<max(8,len(samples)*.4):
+        return dict(label="判定保留", message="足先と上体が見える横向きの動画で試してください。")
+    direction = np.sign(np.median([d for _,d in valid]))
+    if sum(d*direction>0 for _,d in valid)<.8*len(valid):
+        return dict(label="判定保留", message="映像から走る方向を十分に特定できません。")
+    signed = np.asarray([angle*direction for angle,_ in valid])
+    forward = np.mean(signed>=5)
+    if forward>=.75:
+        label = "前傾を保てています"
+        message = "上体が走る方向へ傾いた状態が続いています。"
+    elif forward>=.35:
+        label = "前傾が見られます"
+        message = "上体が前に傾く場面と、起きる場面があります。"
+    elif np.median(signed)<-5:
+        label = "上体が後ろに傾き気味"
+        message = "肩が腰より後ろに見えます。力まず自然に走ってみましょう。"
+    else:
+        label = "上体はほぼ直立"
+        message = "加速後なら自然な姿勢です。スタート直後なら緩やかな前傾も確認しましょう。"
+    if condition=="accel" and forward<.75:
+        message = "加速中は体が少しずつ起きる動きも自然です。"
+    return dict(label=label,message=message)
+
+
+def stance_stride(samples,hz):
+    """Estimate step length using the planted foot's motion relative to the hips."""
+    if hz<12:
+        return None
+    valid = [s for s in samples if s is not None]
+    if len(valid)<max(18,hz*1.5):
+        return None
+    arr = np.asarray(valid)
+    forward = arr[:,7]
+    reliable = abs(forward)>.075
+    if reliable.sum()<max(8,len(arr)*.4):
+        return None
+    direction = np.sign(np.median(forward[reliable]))
+    if np.mean(forward[reliable]*direction>0)<.75:
+        return None
+    # Ankle crossings give an approximate rate independent of camera translation.
+    relative = (arr[:,1]-arr[:,3])/arr[:,6]
+    smooth = np.convolve(np.pad(relative,1,mode="edge"),[.25,.5,.25],mode="valid")
+    crossings=[]
+    previous=0
+    for i,v in enumerate(smooth):
+        state=1 if v>.18 else -1 if v<-.18 else 0
+        if state and previous and state!=previous:
+            crossings.append(arr[i,0])
+        if state:
+            previous=state
+    intervals=np.diff(crossings)
+    intervals=intervals[(intervals>=.13)&(intervals<=.55)]
+    if len(intervals)<4:
+        return None
+    period=float(np.median(intervals))
+    compatible=intervals[abs(intervals-period)<.3*period]
+    if len(compatible)<4:
+        return None
+    speeds=[]
+    for a,b in zip(arr,arr[1:]):
+        dt=b[0]-a[0]
+        if not 0<dt<=1.6/hz:
+            continue
+        # Use only the same lower foot in consecutive frames.
+        side_a=0 if a[2]>a[4] else 1
+        side_b=0 if b[2]>b[4] else 1
+        if side_a!=side_b or min(abs(a[2]-a[4])/a[6],abs(b[2]-b[4])/b[6])<.045:
+            continue
+        col=1+2*side_a
+        velocity=-(b[col]*b[5]-a[col]*a[5])*direction/dt
+        if .7<velocity<13:
+            speeds.append(velocity)
+    if len(speeds)<6:
+        return None
+    median=float(np.median(speeds))
+    stable=[v for v in speeds if abs(v-median)<=.45*median]
+    if len(stable)<6:
+        return None
+    step=float(np.median(stable))*period
+    return round(step,1) if .25<=step<=3 else None
 
 
 def background_shift(previous, current, mask):
@@ -531,7 +629,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                 for run in runs:
                     if not run.times or run.times[-1]!=count*step/fps:
                         continue
-                    sample = None
+                    sample = foot_sample = None
                     if run.ankle_separation[-1] is not None and len(worlds)==len(poses) and poses:
                         xy = run.joints[-1].astype(float)
                         pos = xy[[11,12,23,24]].mean(axis=0)
@@ -539,9 +637,16 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                             pos-np.mean([(poses[j][k].x*shape[0],poses[j][k].y*shape[1]) for k in (11,12,23,24)],axis=0)))
                         scale = pose_metres_per_pixel(worlds[index],xy)
                         if scale is not None:
+                            hip=xy[23:25].mean(axis=0)
+                            rel=xy[[27,28]]-hip
+                            fwd=run.forward_samples[-1][1]
+                            if fwd is not None:
+                                foot_sample=(run.times[-1],float(rel[0,0]),float(rel[0,1]),
+                                             float(rel[1,0]),float(rel[1,1]),scale,run.positions[-1][2],fwd)
                             sample=(run.times[-1],float(xy[23:25,0].mean()-camera_offset[0]),
                                     scale,run.ankle_separation[-1],camera_segment)
                     run.metric_positions.append(sample)
+                    run.foot_samples.append(foot_sample)
                 count += 1
 
                 if not group and runs[0].tracker.lost:
