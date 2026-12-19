@@ -1,0 +1,52 @@
+import unittest
+from types import SimpleNamespace
+import numpy as np
+from analysis import Tracker, coaching
+from app import app
+
+
+def pose(x):
+    points = [SimpleNamespace(x=x,y=.5,visibility=1) for i in range(33)]
+    for i in [11,12]:
+        points[i].y = .35
+    for i in [23,24]:
+        points[i].y = .65
+    return points
+
+
+class Tests(unittest.TestCase):
+    def test_track(self):
+        frame = np.zeros((200,200,3),np.uint8)
+        t = Tracker(np.array([.75,.5]))
+        a,b = pose(.25),pose(.75)
+        self.assertIs(t.select([a,b],frame)[0],b)
+        self.assertIs(t.select([b,a],frame)[0],b)
+        self.assertIsNone(t.select([a],frame))
+        self.assertIsNone(t.select([b],frame))
+
+    def test_overlap(self):
+        t = Tracker(np.array([.5,.5]))
+        self.assertIsNone(t.select([pose(.48),pose(.52)],np.zeros((200,200,3))))
+
+    def test_coach(self):
+        self.assertIn('note',coaching([], 'side',20,15))
+        self.assertIn('note',coaching([[90,90]]*20, 'side',20,15))
+        self.assertIn('左脚',coaching([[80,80],[110,150]]*10,'side',20,15)['focus'])
+        self.assertIn('加速',coaching([[80,80],[150,150]]*10,'accel',20,15)['focus'])
+
+    def test_numbers(self):
+        from analysis import track_frame
+        runs = []
+        for i in range(20):
+            frame = np.zeros((200,200,3),np.uint8)
+            pair = [pose(.25),pose(.75)]
+            track_frame(runs,pair if i%2 else pair[::-1],frame,i/20,True)
+        self.assertEqual([r.number for r in runs],[1,2])
+        self.assertEqual([len(r.joints) for r in runs],[20,20])
+        self.assertEqual([r.positions[-1][0] for r in runs],[50,150])
+
+    def test_request(self):
+        c=app.test_client()
+        self.assertEqual(c.post("/analyze").status_code,400)
+        for path in ("/","/sitemap.xml","/robots.txt"):
+            self.assertEqual(c.get(path).status_code,200)
