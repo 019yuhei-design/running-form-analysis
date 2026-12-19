@@ -2,15 +2,16 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>解析結果 - 走り方分析アプリ</title>
     <style>
         body { font-family: 'Helvetica Neue', Arial, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; color: #333; }
         .container { max-width: 1000px; margin: 0 auto; }
         h1 { text-align: center; color: #1a365d; }
         .result-card { background: white; border-radius: 12px; padding: 25px; margin-bottom: 30px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); display: flex; flex-wrap: wrap; gap: 20px; }
-        .video-box { flex: 1; min-width: 300px; }
+        .video-box { flex: 1; min-width: 0; }
         .video-box video { width: 100%; border-radius: 8px; background: #000; }
-        .data-box { flex: 1; min-width: 300px; }
+        .data-box { flex: 1; min-width: 0; }
         .metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 15px; }
         .metric-item { background: #f7fafc; padding: 12px; border-radius: 6px; border-left: 4px solid #3182ce; }
         .metric-label { font-size: 12px; color: #718096; font-weight: bold; }
@@ -46,20 +47,12 @@
                         <div class="metric-label">前傾角度</div>
                         <div class="metric-value">{{ r.trunk_lean_deg }}°</div>
                     </div>
-                    <div class="metric-item">
-                        <div class="metric-label">ピッチ (SPM)</div>
-                        <div class="metric-value">{{ r.cadence_spm }}</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="metric-label">ストライド (左)</div>
-                        <div class="metric-value">{{ r.stride_l_m }}m</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="metric-label">ストライド (右)</div>
-                        <div class="metric-value">{{ r.stride_r_m }}m</div>
-                    </div>
+
+
+
                 </div>
                 
+                <h3>トップ選手とのフォーム比較</h3><p>比較対象：サニブラウン、桐生祥秀、多田修平、山縣亮太。参考骨格データの準備が必要なため、現在は比較結果を表示できません。</p>
                 <div class="advice-box">
                     <div class="advice-title">💡 フォーム改善アドバイス</div>
                     {% for adv in r.advices %}
