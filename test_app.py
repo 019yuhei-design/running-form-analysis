@@ -45,6 +45,28 @@ class Tests(unittest.TestCase):
         self.assertEqual([len(r.joints) for r in runs],[20,20])
         self.assertEqual([r.positions[-1][0] for r in runs],[50,150])
 
+    def test_late_entry_keeps_video_start(self):
+        import cv2, time, tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from analysis import analyze_video
+        with tempfile.TemporaryDirectory() as folder:
+            src = str(Path(folder)/"test.mp4")
+            dst = str(Path(folder)/"out.mp4")
+            writer = cv2.VideoWriter(src,cv2.VideoWriter_fourcc(*"mp4v"),15,(200,200))
+            for _ in range(45):
+                writer.write(np.zeros((200,200,3),np.uint8))
+            writer.release()
+            with patch("analysis.vision.PoseLandmarker.create_from_options") as create:
+                detector = create.return_value.__enter__.return_value
+                detector.detect_for_video.side_effect = lambda img,t: SimpleNamespace(
+                    pose_landmarks=[pose(.25)] + ([pose(.75)] if t>=1000 else []))
+                result = analyze_video(src,dst,None,0,None,time.monotonic()+20)
+            self.assertEqual(len(result["runners"]),2)
+            video=cv2.VideoCapture(dst)
+            self.assertEqual(video.get(cv2.CAP_PROP_FRAME_COUNT),45)
+            video.release()
+
     def test_request(self):
         c=app.test_client()
         self.assertEqual(c.post("/analyze").status_code,400)
