@@ -261,7 +261,7 @@ def analyze_video(
     # 骨格検出は従来どおり最大幅640pxで行う。
     # 保存動画は長辺を最大1280pxにして、4Kなどの動画の
     # エンコード負荷とファイルサイズを抑える。
-    max_output_dimension = 1280
+    max_output_dimension = 720
     output_scale = min(
         1.0,
         max_output_dimension / max(width, height)
@@ -385,7 +385,7 @@ def analyze_video(
             if frame_count % 2 == 0:
                 detection_frame = frame
 
-                max_detection_width = 540
+                max_detection_width = 480
 
                 if width > max_detection_width:
                     detection_height = max(
@@ -661,19 +661,6 @@ def analyze_video(
 
             advices.append(
                 "【体幹】前傾が大きめです。腰から折れすぎていないか確認しましょう。"
-            )
-
-
-        if cadence_spm < 150:
-
-            advices.append(
-                "【ピッチ】接地時間が長くなっている可能性があります。素早い足さばきを意識しましょう。"
-            )
-
-        else:
-
-            advices.append(
-                "【ピッチ】テンポを保ちながら走れているか確認しましょう。"
             )
 
 
