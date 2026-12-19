@@ -26,6 +26,8 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 # =====================================
 
 app = Flask(__name__)
+from accounts import accounts
+app.register_blueprint(accounts)
 
 # 最大アップロードサイズ：120MB
 app.config["MAX_CONTENT_LENGTH"] = 120 * 1024 * 1024
@@ -61,6 +63,7 @@ Allow: /
 Disallow: /analyze
 Disallow: /video/
 Disallow: /feedback
+Disallow: /account/
 Sitemap: https://running-form-analysis-1.onrender.com/sitemap.xml
 """
     return Response(content, mimetype="text/plain")
@@ -122,7 +125,7 @@ threading.Thread(target=cleanup,daemon=True).start()
 @app.after_request
 def private(response):
     response.headers["Cache-Control"]="private, no-store"
-    if request.path.startswith(("/video/","/analyze","/feedback")):
+    if request.path.startswith(("/video/","/analyze","/feedback","/account/")):
         response.headers["X-Robots-Tag"]="noindex, nofollow"
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["Referrer-Policy"]="no-referrer"

@@ -264,8 +264,9 @@ class Run:
         if stride is None and side_view:
             stride = stance_stride(self.foot_samples,hz)
             method = "接地中の脚の動き"
+        directional = directional_steps(self.foot_samples,self.metric_positions,hz) if side_view else {}
         posture = posture_feedback(self.forward_samples, side_view, condition)
-        return dict(auto_stride=stride,stride_method=method,posture=posture,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
+        return dict(auto_stride=stride,directional=directional,stride_method=method,posture=posture,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
@@ -357,6 +358,48 @@ def stance_stride(samples,hz):
         return None
     step=float(np.median(stable))*period
     return round(step,1) if .25<=step<=3 else None
+
+
+def directional_steps(feet,positions,hz):
+    # Candidate contacts are changes of the lower ankle, confirmed on the next frame.
+    if hz<12:
+        return {}
+    pairs = [(f,p) for f,p in zip(feet,positions) if f is not None and p is not None]
+    events=[]
+    previous=None
+    for i in range(1,len(pairs)-1):
+        f,p=pairs[i]
+        prev,pp=pairs[i-1]
+        nxt,np_=pairs[i+1]
+        if max(f[0]-prev[0],nxt[0]-f[0])>1.6/hz or p[4]!=pp[4] or p[4]!=np_[4]:
+            previous=None
+            continue
+        def lower(row):
+            return 0 if row[2]>row[4] else 1
+        j=lower(f)
+        if min(abs(f[2]-f[4])/f[6],abs(nxt[2]-nxt[4])/nxt[6])<.06 or lower(nxt)!=j:
+            continue
+        if previous is not None and j!=previous:
+            events.append((f[0],j,p[1]+f[1+2*j],f[5],p[4]))
+        previous=j
+    values={0:[],1:[]}
+    for a,b in zip(events,events[1:]):
+        if a[1]==b[1] or a[4]!=b[4] or not .12<=b[0]-a[0]<=.7:
+            continue
+        if max(a[3],b[3])>1.35*min(a[3],b[3]):
+            continue
+        delta=(b[2]-a[2])*(a[3]+b[3])/2
+        if .25<=abs(delta)<=3:
+            values[a[1]].append(delta)
+    result={}
+    for side, key in [(0,"left_to_right"),(1,"right_to_left")]:
+        group=values[side]
+        if len(group)>=3:
+            median=float(np.median(group))
+            stable=[abs(x) for x in group if x*median>0 and abs(x-median)<=.30*abs(median)]
+            if len(stable)>=3:
+                result[key]=round(float(np.median(stable)),1)
+    return result
 
 
 def background_shift(previous, current, mask):
