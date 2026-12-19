@@ -1,10 +1,10 @@
 # sprintanalyzer（スプリントアナライザー）
 
-短距離走の動画からフォームを振り返るためのAI支援Webアプリです。スマートフォンでもPCでも利用できます。
+短距離走の動画からフォームを振り返るためのAI走り方分析アプリです。スマートフォンでもPCでも利用できます。
 
 ## アプリを開く
 
-- [sprintanalyzer 公式サイト](https://running-form-analysis-1.onrender.com/)
+- [走り方分析アプリ sprintanalyzer 公式サイト](https://running-form-analysis-1.onrender.com/)
 - [撮影方法と使い方](https://running-form-analysis-1.onrender.com/guide)
 
 ## 主な機能
