@@ -34,7 +34,7 @@ button{background:#00765e;color:white;cursor:pointer}button:disabled{background:
 .save{display:flex;flex-wrap:wrap;gap:8px}.save input{flex:1;min-width:130px}
 summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 .metrics{background:#eff5fa;padding:12px;border-radius:10px}
-*{box-sizing:border-box}body{background:#0a192b;color:#e4f0f8}.result-card{background:#fff;color:#18334b;border-radius:18px}.container>h1{color:#eff8fc}.container>a{color:#8af1d6}.report-head{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}.report-head span{font:800 12px Arial;letter-spacing:1.6px;color:#00765e}.metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}.metric-tile{background:#ecf3f6;padding:14px;border-radius:14px;display:flex;flex-direction:column}.metric-tile.primary{grid-column:1/-1;background:#102c43;color:#e8f5fd}.metric-tile strong{font-size:clamp(28px,6vw,38px);line-height:1.4;letter-spacing:-1px}.metric-tile.primary strong{font-size:46px;color:#5ceac6}.metric-tile em{font:normal 17px system-ui}.metric-tile span{font-size:12px;opacity:.85}.tip{padding:13px 15px;border-radius:12px;margin:12px 0}.tip p{margin:5px 0}.tip.good{background:#e5f6ef;color:#13563b}.tip.next{background:#fff3d9;color:#624317}.tip button{font-size:13px;min-height:36px;padding:5px 10px;background:white;color:inherit;border:1px solid currentColor}.features small{font-size:12px}
+*{box-sizing:border-box}body{background:#0a192b;color:#e4f0f8}.result-card{background:#fff;color:#18334b;border-radius:18px}.container>h1{color:#eff8fc}.container>a{color:#8af1d6}.report-head{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}.report-head span{font:800 12px Arial;letter-spacing:1.6px;color:#00765e}.metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}.metric-tile{background:#ecf3f6;padding:14px;border-radius:14px;display:flex;flex-direction:column}.metric-tile.primary{grid-column:1/-1;background:#102c43;color:#e8f5fd}.metric-tile strong{font-size:clamp(28px,6vw,38px);line-height:1.4;letter-spacing:-1px}.metric-tile.posture strong{font-size:19px;line-height:1.5;margin:6px 0}.metric-tile.primary strong{font-size:46px;color:#5ceac6}.metric-tile em{font:normal 17px system-ui}.metric-tile span{font-size:12px;opacity:.85}.tip{padding:13px 15px;border-radius:12px;margin:12px 0}.tip p{margin:5px 0}.tip.good{background:#e5f6ef;color:#13563b}.tip.next{background:#fff3d9;color:#624317}.tip button{font-size:13px;min-height:36px;padding:5px 10px;background:white;color:inherit;border:1px solid currentColor}.features small{font-size:12px}
 
 </style>
 {% for r in results %}
@@ -59,18 +59,18 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <div class="features">
 <div class="report-head"><span>RUN REPORT</span><h3>今回の走り</h3></div>
 <div class="metric-grid">
-<div class="metric-tile primary"><small>ストライド · 1歩（AI推定）</small><strong>{{'%.1f'|format(a.auto_stride) if a.auto_stride else '—'}}<em> m</em></strong><span>{% if a.auto_stride %}2歩分 約{{'%.1f'|format(a.auto_stride*2)}}m{% else %}横から全身を映すと測定しやすくなります{% endif %}</span></div>
-<div class="metric-tile"><small>上体の前傾角度</small><strong>{{a.lean}}<em> °</em></strong><span>画面の垂直線からの傾き</span></div>
+<div class="metric-tile primary"><small>ストライド · 1歩（AI概算）</small><strong>{{'%.1f'|format(a.auto_stride) if a.auto_stride else '—'}}<em> m</em></strong><span>{% if a.auto_stride %}2歩分 約{{'%.1f'|format(a.auto_stride*2)}}m{% else %}横から全身を映すと測定しやすくなります{% endif %}</span></div>
+<div class="metric-tile posture"><small>上体の前傾</small><strong>{{a.posture.label}}</strong><span>{{a.posture.message}}</span></div>
 <div class="metric-tile"><small>追跡できた時間</small><strong>{{a.duration}}<em> 秒</em></strong><span>動画内の分析区間</span></div>
 </div>
-{% if a.auto_stride %}<small>AIが推定した身体の大きさと背景の動きから算出。実測との誤差があります。</small>{% else %}<small>映像の条件や背景の動きにより歩幅を推定できない場合があります。</small>{% endif %}
+{% if a.auto_stride %}<small>{{a.stride_method}}から推定した1歩の長さです。実測との誤差があります。</small>{% else %}<small>足元がはっきり映る動画で、横から撮影すると推定しやすくなります。</small>{% endif %}
 <div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
 <div class="tip next"><strong>↗ 次に意識すること</strong><p>{{a.tips.goal if a.tips else '全身が映るように撮影しよう。'}}</p>{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">この場面を見る</button>{% endif %}</div>
 <details><summary>おすすめ練習と測定の詳細</summary>
 <p>{{a.coach.drill if a.coach.drill else '小さく足踏みして左右の足音をそろえ、軽いランに移ろう。'}}</p>
 <p>準備運動をして指導者と無理なく試してください。痛みが出たら中止してください。</p>
 {% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
-<p>上体の前傾角度の変化幅は{{a.spread}}°。肩と腰を結ぶ線の傾きが、測定区間内でどのくらい変わったかを表します。撮影角度や加速でも変わります。</p>
+<p>画面の垂直線に対する上体の傾きの中央値は{{a.lean}}°。傾きの変化幅は{{a.spread}}°。肩と腰を結ぶ線の傾きが、測定区間内でどのくらい変わったかを表します。撮影角度や加速でも変わります。</p>
 <p>膝の動きに関わる筋肉は、もも裏のハムストリングスともも前の大腿四頭筋です。筋力不足は動画から判断できません。</p>
 </details></div>
 <form class="save" data-phase="{{r.phase}}" data-auto-stride="{{a.auto_stride or ''}}" data-number="{{a.number}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
