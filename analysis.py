@@ -110,14 +110,17 @@ def coaching(samples, condition, total, hz):
     if abs(span[0]-span[1])>=15:
         side = "左" if span[0]<span[1] else "右"
         focus = f"{side}脚の変化幅が小さく映っています。撮影角度や脚の重なりでも差が出ます。"
+        demo = "march"
         drill = "ゆっくり足踏みして左右のリズムを確認。続けて軽く走り、反対側から撮っても同じ脚に差が出るか見てみましょう。"
     elif condition=="accel":
         focus = "加速中の脚の切り替えに注目しましょう。"
+        demo = "accel"
         drill = "歩きから軽いランに移り、少しずつテンポを上げます。最初の数歩で左右のリズムが乱れないか動画で確認しましょう。"
     else:
         focus = "一定の速さで脚を切り替えるリズムに注目しましょう。"
+        demo = "skip"
         drill = "軽いスキップからゆったりしたランにつなげます。切り替えた後も左右の足音が一定か聞いてみましょう。"
-    return dict(stats=stats,focus=focus,drill=drill)
+    return dict(stats=stats,focus=focus,drill=drill,demo=demo)
 
 
 class Tracker:

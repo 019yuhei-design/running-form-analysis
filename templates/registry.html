@@ -48,7 +48,7 @@
        const diff=prev?Math.round((seconds-prev.seconds)*100):0
        const change=prev?(diff===0?'前回と同じタイム':'前回より'+(Math.abs(diff)/100).toFixed(2)+'秒'+(diff<0?'短縮':'遅い')):''
        const item={distance,seconds,method,change,uid:crypto.randomUUID(),name:name||'走行記録',number:d.number,date:new Date().toLocaleString('ja-JP'),
-         text:d.phase+'　'+d.start+'秒から'+d.duration+'秒間'+String.fromCharCode(10)+f.previousElementSibling.innerText}
+         text:d.phase+'　'+d.start+'秒から'+d.duration+'秒間'+String.fromCharCode(10)+Array.from(f.previousElementSibling.querySelectorAll("p,strong")).map(el=>el.innerText).join(String.fromCharCode(10))}
        localStorage.setItem(key,JSON.stringify([item,...records]))
        msg.textContent=d.number+'番を登録しました　'+change
        f.querySelector('button').disabled=true
