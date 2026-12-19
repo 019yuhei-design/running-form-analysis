@@ -1,0 +1,42 @@
+<aside style="background:#fff;border-radius:16px;margin:18px 0;padding:20px;color:#12324c">
+<style>
+#opinion{padding:0;box-shadow:none}
+#opinion fieldset{border:0;margin:0;padding:0}
+#opinion legend{font-weight:bold;font-size:19px;margin-bottom:12px}
+#opinion .ratings{display:flex;flex-wrap:wrap;gap:6px}
+#opinion .ratings label{flex:1;position:relative;margin:0}
+#opinion input{position:absolute;opacity:0;min-height:0;width:1px;height:1px}
+#opinion span{display:block;text-align:center;border:1px solid #7796a8;border-radius:10px;padding:12px 3px;font-size:15px;cursor:pointer}
+#opinion input:checked+span{color:white;background:#12324c}
+#opinion input:focus-visible+span{outline:3px solid #00866d}
+#opinion select,#opinion button{display:block;width:100%;margin-top:10px;font:inherit;padding:11px;border-radius:10px}
+#opinion button{background:#00765e;color:white;border:none;cursor:pointer}
+#opinion small{display:block;margin:10px 0;line-height:1.6}
+</style>
+<form id="opinion">
+<fieldset><legend>使ってみてどうでしたか？</legend>
+<div class="ratings">{% for value in ['良かった','ふつう','困った'] %}<label><input type="radio" required name="rating" value="{{value}}"><span>{{value}}</span></label>{% endfor %}</div>
+<select name="topic" aria-label="詳しい感想"><option value="">詳しい感想を選ぶ（任意）</option>{% for value in feedback_topics %}<option>{{value}}</option>{% endfor %}</select>
+<small>選んだ回答と画面の種類を運営者のサーバーログに記録します。動画やニックネームは添付されません。</small>
+<button type="submit">感想を送る</button></fieldset>
+<div role="status" aria-live="polite"></div>
+</form></aside>
+<script>
+(()=>{
+ const f=document.getElementById('opinion'),msg=f.querySelector('[role=status]'),button=f.querySelector('button')
+ f.onsubmit=async e=>{
+   e.preventDefault()
+   if(button.disabled)return
+   button.disabled=true
+   msg.textContent='送信中…'
+   try{
+     const data={rating:f.elements.rating.value,topic:f.elements.topic.value,page:"{{'結果' if results is defined else 'トップ'}}"}
+     const r=await fetch('/feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+     if(r.status===429){msg.textContent='前の送信から1分後にもう一度お試しください。';button.disabled=false;return}
+     if(!r.ok)throw Error()
+     f.querySelector('fieldset').hidden=true
+     msg.textContent='ご協力ありがとうございます。感想を受け付けました。'
+   }catch{msg.textContent='送信できませんでした。もう一度お試しください。';button.disabled=false}
+ }
+})()
+</script>

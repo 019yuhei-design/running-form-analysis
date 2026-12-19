@@ -50,6 +50,7 @@ def robots_txt():
 Allow: /
 Disallow: /analyze
 Disallow: /video/
+Disallow: /feedback
 Sitemap: https://running-form-analysis-1.onrender.com/sitemap.xml
 """
     return Response(content, mimetype="text/plain")
@@ -64,6 +65,7 @@ def sitemap_xml():
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
+  <url><loc>https://running-form-analysis-1.onrender.com/guide</loc></url>
 </urlset>
 """
     return Response(content, mimetype="application/xml")
@@ -110,7 +112,7 @@ threading.Thread(target=cleanup,daemon=True).start()
 @app.after_request
 def private(response):
     response.headers["Cache-Control"]="private, no-store"
-    if request.path.startswith(("/video/","/analyze")):
+    if request.path.startswith(("/video/","/analyze","/feedback")):
         response.headers["X-Robots-Tag"]="noindex, nofollow"
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["Referrer-Policy"]="no-referrer"
@@ -131,6 +133,40 @@ def video(key):
 @app.errorhandler(413)
 def large(_):
     return "合計120MB以内で再試行してください。",413
+
+
+@app.get("/guide")
+def guide():
+    return render_template("guide.html")
+
+
+TOPICS = ("走者の番号が変わる","走者を検出できない","解析が遅い","動画が再生できない",
+          "説明が分かりにくい","操作が難しい","ドリルが役立った","分析が役立った","練習例を増やしてほしい")
+
+
+@app.context_processor
+def feedback_choices():
+    return dict(feedback_topics=TOPICS)
+
+
+@app.post("/feedback")
+def feedback():
+    if not request.is_json or not 0<(request.content_length or 0)<=1024:
+        abort(400)
+    data = request.get_json(silent=True)
+    if not isinstance(data,dict) or set(data)!={"rating","topic","page"}:
+        abort(400)
+    if (data["rating"] not in ("良かった","ふつう","困った") or
+        data["topic"] not in ("",*TOPICS) or data["page"] not in ("トップ","結果")):
+        abort(400)
+    if request.cookies.get("feedback_wait"):
+        return "少し時間をおいてから送信してください。",429
+    # Only fixed choices are logged. No form text, media, or runner details.
+    print("SPRINT_FEEDBACK",data["page"],data["rating"],data["topic"] or "指定なし",flush=True)
+    response=app.make_response(("ok",200))
+    response.set_cookie("feedback_wait","1",max_age=60,httponly=True,samesite="Strict",
+                        secure=request.is_secure or bool(os.getenv("RENDER")))
+    return response
 
 
 @app.post("/analyze")

@@ -99,6 +99,16 @@ class Tests(unittest.TestCase):
             self.assertEqual(video.get(cv2.CAP_PROP_FRAME_COUNT),45)
             video.release()
 
+    def test_opinions(self):
+        c=app.test_client()
+        valid=dict(page="結果",rating="良かった",topic="分析が役立った")
+        for bad in [dict(valid,name="extra"),dict(valid,topic="free text"),None]:
+            self.assertEqual(c.post("/feedback",json=bad).status_code,400)
+        self.assertEqual(c.post("/feedback",json=valid).status_code,200)
+        self.assertEqual(c.post("/feedback",json=valid).status_code,429)
+        self.assertIn("/guide",c.get("/sitemap.xml").get_data(as_text=True))
+        self.assertEqual(c.get("/guide").status_code,200)
+
     def test_request(self):
         c=app.test_client()
         self.assertEqual(c.post("/analyze").status_code,400)

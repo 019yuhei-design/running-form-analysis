@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>sprintanalyzer ｜ ランニングフォーム解析｜走り方を動画でチェック</title>
+    <title>sprintanalyzer（スプリントアナライザー）｜短距離走のAIフォーム分析</title>
     <meta name="description" content="短距離走の動画からAIが走者の姿勢を推定し、骨格の動きや体幹の傾きを表示します。スマホ・パソコン対応。">
     <meta name="keywords" content="ランニングフォーム解析,走り方分析,ランニング,陸上競技,フォームチェック,動画解析">
     <link rel="canonical" href="https://running-form-analysis-1.onrender.com/">
@@ -42,12 +42,13 @@ label{display:block;font-weight:650;margin:14px 0 6px}summary{cursor:pointer;pad
 <h1>sprint<span>analyzer</span></h1>
 <div style="margin:0 0 20px">
 <strong style="font-size:20px">短距離の走りを、動画で振り返ろう</strong>
-<p>sprintanalyzer は、AIで走者の姿勢を読み取るフォーム分析アプリです。骨格を重ねた動画で、体幹の傾きや走り方の特徴を確認できます。</p>
+<p>sprintanalyzer（スプリントアナライザー）は、AIで走者の姿勢を読み取るフォーム分析アプリです。骨格を重ねた動画で、体幹の傾きや走り方の特徴を確認できます。</p>
 <details><summary>撮影のコツと、分析でわかること</summary>
 <p>走者の全身が大きく映り、重なる時間の短い動画がおすすめです。途中から映った人にも番号が付きます。</p>
 <p>膝の曲げ伸ばしに応じた練習例を見たいときは、真横から撮った動画を選び、「設定を変更」で加速中か一定の速さかを指定してください。両脚が十分に映っているときに表示します。</p>
 <p>練習例と関連する筋肉を確認できます。ニックネーム、距離、タイムを記録すると、同じ距離と計測方法の前回記録と比較できます。</p>
 </details></div>
+<p><a href="/guide">初めての方へ｜撮影とフォーム分析の使い方</a></p>
 <form action="/analyze" method="POST" enctype="multipart/form-data">
 <h2>走者全員をまとめて分析</h2>
 <input id="videos" name="videos" type="file" accept="video/*" multiple required>
@@ -80,9 +81,10 @@ label{display:block;font-weight:650;margin:14px 0 6px}summary{cursor:pointer;pad
 </details>
 {% endfor %}
 </section>
+{% include 'feedback.html' %}
 {% include 'registry.html' %}</main>
 <script>
-const form=document.querySelector('form'), files=document.querySelector('#videos'),
+const form=document.querySelector('form[action="/analyze"]'), files=document.querySelector('#videos'),
 clips=document.querySelector('#clips'), statusBox=document.querySelector('#state'), btn=form.querySelector('[type=submit]')
 let urls=[]
 files.onchange=()=>{
