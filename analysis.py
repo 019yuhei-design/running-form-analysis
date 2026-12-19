@@ -375,65 +375,56 @@ def analyze_video(
 
 
             # --------------------------
-            # BGR → RGB（解析用に縮小してメモリを節約）
+            # 骨格検出を軽量化
+            # 2フレームに1回だけ推論し、中間フレームは直前の骨格を使う。
+            # 動画の出力FPSは維持しつつ、CPU負荷を大きく下げる。
             # --------------------------
 
-            detection_frame = frame
+            landmarks = None
 
-            max_detection_width = 640
+            if frame_count % 2 == 0:
+                detection_frame = frame
 
-            if width > max_detection_width:
-                detection_height = int(
-                    height * max_detection_width / width
-                )
-                detection_frame = cv2.resize(
-                    frame,
-                    (max_detection_width, detection_height),
-                    interpolation=cv2.INTER_AREA
-                )
+                max_detection_width = 540
 
-            rgb_frame = cv2.cvtColor(
-                detection_frame,
-                cv2.COLOR_BGR2RGB
-            )
+                if width > max_detection_width:
+                    detection_height = max(
+                        1,
+                        int(height * max_detection_width / width)
+                    )
+                    detection_frame = cv2.resize(
+                        frame,
+                        (max_detection_width, detection_height),
+                        interpolation=cv2.INTER_AREA
+                    )
 
-
-            # --------------------------
-            # MediaPipe画像
-            # --------------------------
-
-            mp_image = mp.Image(
-
-                image_format=
-                mp.ImageFormat.SRGB,
-
-                data=rgb_frame
-            )
-
-
-            # --------------------------
-            # 骨格検出
-            # --------------------------
-
-            result = landmarker.detect_for_video(
-
-                mp_image,
-
-                timestamp_ms
-            )
-
-
-            # ==================================
-            # 人を検出できた場合
-            # ==================================
-
-            if result.pose_landmarks:
-
-                landmarks = (
-                    result.pose_landmarks[0]
+                rgb_frame = cv2.cvtColor(
+                    detection_frame,
+                    cv2.COLOR_BGR2RGB
                 )
 
+                mp_image = mp.Image(
+                    image_format=mp.ImageFormat.SRGB,
+                    data=rgb_frame
+                )
 
+                result = landmarker.detect_for_video(
+                    mp_image,
+                    timestamp_ms
+                )
+
+                if result.pose_landmarks:
+                    last_landmarks = result.pose_landmarks[0]
+                else:
+                    last_landmarks = None
+
+            if frame_count % 2 == 1:
+                # 直前の解析結果を中間フレームにも利用
+                pass
+
+            landmarks = locals().get("last_landmarks")
+
+            if landmarks is not None:
                 detected_frames += 1
 
 
