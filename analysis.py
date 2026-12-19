@@ -292,10 +292,10 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
         for entry in entries:
             if not entry['ready']:
                 continue
-            start = entry['start']
-            end = start+entry['duration']
+            track_start = entry['start']
+            end = track_start+entry['duration']
             peers = [other['lean'] for other in entries if other['ready'] and other is not entry
-                     and min(end,other['start']+other['duration'])-max(start,other['start'])
+                     and min(end,other['start']+other['duration'])-max(track_start,other['start'])
                      >= .8*max(entry['duration'],other['duration'])]
             if peers:
                 entry['difference'] = round(entry['lean']-float(np.median(peers)),1)
