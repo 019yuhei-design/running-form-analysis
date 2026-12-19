@@ -37,23 +37,31 @@ canvas{width:100%;display:block;border-radius:7px;margin-bottom:4px}
 .lanes [aria-pressed=true]{background:#00765e;color:white;outline:2px solid #00765e}
 [role=status]{color:#006550;font-weight:700}
 label{display:block;font-weight:650;margin:14px 0 6px}summary{cursor:pointer;padding:14px 0}
-.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin-bottom:10px}.keys button{padding:10px 0;font-size:20px}.keys button:hover{background:#00765e}button:disabled{opacity:.6}</style></head>
+.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin-bottom:10px}.keys button{padding:10px 0;font-size:20px}.keys button:hover{background:#00765e}button:disabled{opacity:.6}.mast{display:flex;justify-content:space-between;align-items:center;margin:0 0 22px}.mast h1{margin:0;font-size:28px}.mast a{color:#9ff5db;font-weight:bold;text-decoration:none}
+body{background:#0a192b;color:#f1f7fc}
+h1 span{color:#51eac3}
+.hero{padding:22px 4px 28px;border-bottom:1px solid #29445d;margin-bottom:22px}
+.hero .eyebrow{font:700 12px Arial;letter-spacing:2.3px;color:#51eac3;margin:0 0 14px}
+.hero h2{font-size:clamp(32px,7vw,52px);line-height:1.3;letter-spacing:-1.6px;margin:0 0 14px;font-weight:900}
+.hero p{color:#c1d5e5}.hero-tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}.hero-tags span{font-size:13px;border:1px solid #34546c;padding:6px 10px;border-radius:40px;color:#d8ebf5}
+body>main>form{color:#12324c;border-radius:16px;padding:clamp(18px,4vw,28px)}
+body>main>form button[type=submit]{background:#00765e;font-size:17px}
+body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
+@media(max-width:380px){.mast h1{font-size:24px}.mast a{font-size:14px}}
+</style></head>
 <body><main>
-<h1>sprint<span>analyzer</span></h1>
-<div style="margin:0 0 20px">
-<strong style="font-size:20px">短距離の走りを、動画で振り返ろう</strong>
-<p>sprintanalyzer（スプリントアナライザー）は、AIで走者の姿勢を読み取るフォーム分析アプリです。骨格を重ねた動画で、体幹の傾きや走り方の特徴を確認できます。</p>
-<details><summary>撮影のコツと、分析でわかること</summary>
-<p>走者の全身が大きく映り、重なる時間の短い動画がおすすめです。途中から映った人にも番号が付きます。</p>
-<p>膝の曲げ伸ばしに応じた練習例を見たいときは、真横から撮った動画を選び、「設定を変更」で加速中か一定の速さかを指定してください。両脚が十分に映っているときに表示します。</p>
-<p>練習例と関連する筋肉を確認できます。ニックネーム、距離、タイムを記録すると、同じ距離と計測方法の前回記録と比較できます。</p>
-</details></div>
-<p><a href="/guide">初めての方へ｜撮影とフォーム分析の使い方</a></p>
+<header class="mast"><h1>sprint<span>analyzer</span></h1><a href="/guide">使い方 ↗</a></header>
+<div class="hero">
+<p class="eyebrow">SPRINT FORM ANALYSIS</p>
+<h2>速くなるための<br>一歩を、見つけよう。</h2>
+<p>走る動画からAIがフォームを分析。</p>
+<div class="hero-tags"><span>骨格追跡</span><span>改善ポイント</span><span>走りの記録</span></div>
+</div>
 <form action="/analyze" method="POST" enctype="multipart/form-data">
-<h2>走者全員をまとめて分析</h2>
+<h2>動画で走りを分析する</h2>
 <input id="videos" name="videos" type="file" accept="video/*" multiple required>
-<p class="note">開始位置から30秒以内。最大4本、合計120MBまで。</p>
-<p>動画に付いた番号を確認して、残したい人の走りを登録できます。</p>
+<p class="note">動画を選ぶ → 全員を分析 → 自分の番号を選ぶ<br>最大30秒・4本・合計120MB</p>
+
 <div id="clips"></div>
 <template><article>
 <h3></h3>
@@ -68,19 +76,8 @@ label{display:block;font-weight:650;margin:14px 0 6px}summary{cursor:pointer;pad
 <details><summary>画質設定（高速）</summary><select name="mode"><option value="fast">高速（最大24コマ/秒）</option><option value="detail">精細（全コマ）</option></select></details>
 <button type="submit">全員を分析する</button>
 <p id="state" role="status"></p></div>
-<p class="note">使用許可のある動画だけを選んでください。動画は解析用サーバーに送信されます。元動画は処理後に削除します。結果動画はこのブラウザで30分間再生できます。</p>
+<details><summary>動画の取り扱い</summary><p class="note">使用許可のある動画を送信してください。元動画は処理後に削除します。結果の再生期限は30分です。</p></details>
 </form>
-<section style="margin:18px 0;background:white;padding:18px;border-radius:16px;cursor:auto">
-<h2>ドリル動画で練習しよう</h2>
-<p class="note">動画の送信は不要です。準備運動をしてから、平らで安全な場所で無理なく試しましょう。</p>
-{% from "drills.html" import lesson %}
-{% for key,title in [('march','足踏みから軽いラン'),('accel','歩きから加速'),('skip','スキップからラン')] %}
-<details class="lesson" ontoggle="if(!this.open)this.querySelector('video').pause()">
-<summary style="color:#006550;font-weight:bold;font-size:17px">{{loop.index}}　{{title}}</summary>
-{{lesson(key)}}
-</details>
-{% endfor %}
-</section>
 {% include 'feedback.html' %}
 {% include 'registry.html' %}</main>
 <script>

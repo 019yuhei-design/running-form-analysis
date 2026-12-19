@@ -216,6 +216,7 @@ class Run:
         self.positions = []
         self.joints = []
         self.times = []
+        self.ankle_separation = []
 
     def record(self, frame, match):
         pose,xy = match
@@ -226,6 +227,10 @@ class Run:
         self.positions.append((self.tracker.last[0][0],foot,scale,(toe[0]-heel[0])/scale,
                                np.linalg.norm(xy[11]-xy[12])/scale))
         self.joints.append(xy.astype(np.int16))
+        self.ankle_separation.append(
+            float((xy[27,0]-xy[28,0])/scale)
+            if min(pose[k].visibility for k in (23,24,27,28))>=.6 else None)
+
         dx,dy = xy[11:13].mean(0)-xy[23:25].mean(0)
         self.angles.append(math.degrees(math.atan2(abs(dx),-dy)))
         knees = []
@@ -244,11 +249,36 @@ class Run:
         ready = n>=max(8,hz)
         lo,mid,hi = np.percentile(self.angles,[10,50,90])
         coach = coaching(self.samples,condition,n,hz)
-        return dict(tips=feedback(self.angles,self.times,hz,condition,coach),
+        steps = estimate_steps(self.times,self.ankle_separation,hz) if condition in ("side","accel") else None
+        return dict(steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
                     coach=coach)
+
+
+def estimate_steps(times, separation, hz):
+    # Count alternating forward ankle positions in a sufficiently continuous side view.
+    if hz<12 or len(times)<hz*2 or any(v is None for v in separation):
+        return None
+    if np.max(np.diff(times))>1.6/hz:
+        return None
+    values = np.asarray(separation)
+    smooth = np.convolve(np.pad(values,1,mode="edge"),[.25,.5,.25],mode="valid")
+    events = []
+    previous = 0
+    for t,v in zip(times,smooth):
+        state = 1 if v>.18 else -1 if v<-.18 else 0
+        if state and previous and state!=previous:
+            events.append(t)
+        if state:
+            previous = state
+    if len(events)<5:
+        return None
+    intervals = np.diff(events)
+    if np.any(intervals<.12) or np.any(intervals>.7) or np.std(intervals)/np.mean(intervals)>.35:
+        return None
+    return dict(count=len(events)-1, start=round(events[0],2), end=round(events[-1],2))
 
 
 def observations(poses,frame):
@@ -289,17 +319,19 @@ def track_frame(runs,poses,frame,t,group):
     for i,run in enumerate(runs):
         tr = run.tracker
         dt = t-run.times[-1]
-        if dt>.65:
+        if dt>1.8:
             tr.lost = True
             continue
         prev,size,velocity = tr.last
-        predicted = prev+velocity*min(dt,.35)
+        predicted = prev+velocity*min(dt,.85)
         for j,(obs,_) in enumerate(found):
             pos,scale,_ = obs.last
             dist = np.linalg.norm(pos-predicted)/size
             ratio = scale/size
             color = np.linalg.norm(obs.color-tr.color)
-            if not .57<ratio<1.75 or dist>min(1.6,.68+2.5*dt):
+            if not .57<ratio<1.75 or dist>min(2.4,.72+2.5*dt):
+                continue
+            if dt>.65 and (color>55 or not .72<ratio<1.4 or dist>1.45):
                 continue
             if color>125 or (color>85 and (dt>.15 or dist>.38)):
                 continue
@@ -325,6 +357,7 @@ def track_frame(runs,poses,frame,t,group):
         dt = max(.001,t-run.times[-1])
         tr.last = pos,.7*scale+.3*size,.55*(pos-prev)/dt+.45*velocity
         tr.color = .8*tr.color+.2*obs.color
+        tr.lost = False
         run.times.append(t)
         run.record(frame,match)
         used.add(j)

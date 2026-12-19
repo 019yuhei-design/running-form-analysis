@@ -69,8 +69,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <small>この動画の約1秒ごとの動きを比較しています。撮影角度やカメラの揺れでも数値は変わります。</small>
 <div style="background:#e6f6f0;padding:16px;border-radius:14px;margin:12px 0">
 <h3>次の練習で試すこと</h3>
-{% from "drills.html" import lesson %}
-{{lesson(a.coach.demo|default('march'))}}
+
 {% if a.coach.drill %}
 <strong>{{a.coach.focus}}</strong><p>{{a.coach.drill}}</p>
 {% else %}
@@ -83,6 +82,15 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <h3>動きに関わる筋肉</h3>
 <p>膝を曲げるときはもも裏のハムストリングス、伸ばすときはもも前の大腿四頭筋が働きます。動画だけではどの筋肉が弱いかは分かりません。</p>
 <h3>今回の走り</h3>
+<div class="metrics">
+<strong>ストライド（平均歩幅）</strong>
+{% if a.steps %}
+<p>横からの映像で、{{a.steps.start}}〜{{a.steps.end}}秒間に約{{a.steps.count}}歩分の脚の切り替えを検出しました。</p>
+{% else %}
+<p>動画から歩数を推定するには全身が映った真横の映像が必要です。</p>
+{% endif %}
+<p>下の計算欄に、実際の同じ区間の距離と歩数を入れてください。</p>
+</div>
 {% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
 <p class="metrics">体幹の傾き {{a.lean}}°　変化幅 {{a.spread}}°</p>
 {% if a.peers %}<p>同じ時間帯に映った他の{{a.peers}}人の中央値と比べて、体幹の傾きは{% if a.difference==0 %}同じです。{% else %}{{a.difference|abs}}°{{'大きく' if a.difference>0 else '小さく'}}映っています。{% endif %} 撮影角度で変わるため、走力の評価には使えません。</p>{% endif %}
@@ -90,6 +98,13 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 </div>
 <form class="save" data-phase="{{r.phase}}" data-number="{{a.number}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
 <input maxlength="32" placeholder="ニックネーム（任意）" aria-label="ニックネーム">
+<details class="stride" style="width:100%"><summary>ストライドを計算する（任意）</summary>
+<p>区間の最初と最後の接地位置間の実測距離と、その間の歩数を入力してください。1歩＝片足から反対足の接地まで。</p>
+<label>距離（m）<input type="number" class="stride-distance" min="0.01" max="10000" step="0.01" placeholder="例 20"></label>
+<label>歩数<input type="number" class="stride-steps" min="1" max="10000" step="1" placeholder="例 10"></label>
+{% if a.steps %}<button type="button" class="use-steps" data-count="{{a.steps.count}}">推定歩数 {{a.steps.count}} を使う</button><p><small>{{a.steps.start}}〜{{a.steps.end}}秒の距離を入力してください。脚の切り替えから推定した値なので、動画で歩数を確認してください。</small></p>{% endif %}
+<p class="stride-result" role="status">平均歩幅 —</p>
+</details>
 <details style="width:100%"><summary>タイムも記録する（任意）</summary>
 <p>同じニックネーム・距離・計測方法の前回記録と比較します。動画の長さではなく、実際に測った秒数を入力してください。</p>
 <label>距離（m）<input type="number" min="1" max="100000" class="distance" placeholder="100"></label>
@@ -106,6 +121,16 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% include 'feedback.html' %}
 {% include 'registry.html' %}</main>
 <script>
+document.querySelectorAll('.stride').forEach(box=>{
+ const d=box.querySelector('.stride-distance'),n=box.querySelector('.stride-steps'),result=box.querySelector('.stride-result')
+ function update(){
+   const valid=d.valueAsNumber>0&&n.valueAsNumber>0&&d.checkValidity()&&n.checkValidity()
+   result.textContent=valid?'平均歩幅 '+(d.valueAsNumber/n.valueAsNumber).toFixed(2)+' m／歩':'平均歩幅 —'
+ }
+ d.addEventListener('input',update);n.addEventListener('input',update)
+ const use=box.querySelector('.use-steps')
+ if(use)use.addEventListener('click',()=>{n.value=use.dataset.count;update()})
+})
 function pick(b,index,t){
  const card=b.closest('article')
  card.querySelectorAll('.run').forEach((r,j)=>{r.hidden=index!==j;if(r.hidden)r.querySelectorAll("video").forEach(v=>v.pause())})
