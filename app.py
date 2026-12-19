@@ -1,4 +1,4 @@
-﻿import os
+import os
 import subprocess
 import uuid
 
@@ -13,7 +13,7 @@ import analysis
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
-OUTPUT_DIR = os.path.join(BASE_DIR, "static", "outputs")
+OUTPUT_DIR = os.path.join(BASE_DIR, "private")
 
 ALLOWED_EXTS = {".mp4", ".mov", ".m4v", ".avi", ".mkv"}
 
@@ -27,8 +27,8 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 app = Flask(__name__)
 
-# 最大アップロードサイズ：500MB
-app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
+# 最大アップロードサイズ：120MB
+app.config["MAX_CONTENT_LENGTH"] = 120 * 1024 * 1024
 
 
 # =====================================
@@ -49,6 +49,7 @@ def robots_txt():
     content = """User-agent: *
 Allow: /
 Disallow: /analyze
+Disallow: /video/
 Sitemap: https://running-form-analysis-1.onrender.com/sitemap.xml
 """
     return Response(content, mimetype="text/plain")
@@ -69,312 +70,121 @@ def sitemap_xml():
 
 
 # =====================================
-# 動画解析
-# =====================================
 
-@app.route("/analyze", methods=["POST"])
+import time
+import tempfile
+import threading
+import secrets
+import hashlib
+import shutil
+from pathlib import Path
+from flask import abort, send_from_directory
+import imageio_ffmpeg
+import psutil
+
+root = Path(OUTPUT_DIR)
+ttl = 1800
+secret = secrets.token_hex(32)
+
+
+def cleanup():
+    while True:
+        for folder in Path(UPLOAD_DIR).glob("runner-*"):
+            try:
+                if not folder.is_symlink() and time.time()-folder.stat().st_mtime>=ttl:
+                    shutil.rmtree(folder)
+            except OSError:
+                pass
+        for file in root.glob("*.mp4"):
+            try:
+                if time.time()-file.stat().st_mtime>=ttl:
+                    file.unlink()
+            except OSError:
+                pass
+        time.sleep(60)
+
+
+threading.Thread(target=cleanup,daemon=True).start()
+
+
+@app.after_request
+def private(response):
+    response.headers["Cache-Control"]="private, no-store"
+    if request.path.startswith(("/video/","/analyze")):
+        response.headers["X-Robots-Tag"]="noindex, nofollow"
+    response.headers["X-Content-Type-Options"]="nosniff"
+    response.headers["Referrer-Policy"]="no-referrer"
+    return response
+
+
+@app.route("/video/<uuid:key>", methods=["GET","POST"])
+def video(key):
+    path = root/(key.hex+".mp4")
+    if not secrets.compare_digest(request.cookies.get("clip_"+key.hex,""),hashlib.sha256((secret+key.hex).encode()).hexdigest()) or not path.exists() or time.time()-path.stat().st_mtime>=ttl:
+        abort(404)
+    if request.method=="POST":
+        path.unlink(missing_ok=True)
+        return "削除しました"
+    return send_from_directory(root,path.name,conditional=True)
+
+
+@app.errorhandler(413)
+def large(_):
+    return "合計120MB以内で再試行してください。",413
+
+
+@app.post("/analyze")
 def analyze():
-
-    # アップロードされた動画を取得
     files = request.files.getlist("videos")
-
-    # 身長を取得
-    try:
-        height_cm = float(request.form.get("height_cm", "165"))
-    except ValueError:
-        height_cm = 165.0
-
-    height_m = height_cm / 100.0
-
+    if not 1<=len(files)<=4:
+        return "動画は1〜4本選んでください。",400
     results = []
-
-
-    # =====================================
-    # 複数動画を順番に解析
-    # =====================================
-
-    for f in files:
-
-        # ファイルがない場合
-        if not f or f.filename == "":
-            continue
-
-
-        # 拡張子確認
-        ext = os.path.splitext(f.filename)[1].lower()
-
-        if ext not in ALLOWED_EXTS:
-
-            results.append({
-                "name": f.filename,
-                "error": "対応していない動画形式です"
-            })
-
-            continue
-
-
-        # =====================================
-        # ファイル名作成
-        # =====================================
-
-        # Windowsで使えない文字を削除
-        safe_name = "".join(
-            c for c in f.filename
-            if c not in '\\/:*?"<>|'
-        )
-
-        # 毎回違うID
-        unique_id = uuid.uuid4().hex[:8]
-
-        # 拡張子なしの名前
-        base_name = os.path.splitext(safe_name)[0]
-
-
-        # アップロード保存名
-        upload_name = f"{base_name}_{unique_id}{ext}"
-
-        save_path = os.path.join(
-            UPLOAD_DIR,
-            upload_name
-        )
-
-
-        # 仮動画
-        temp_out_name = (
-            f"{base_name}_{unique_id}_temp.mp4"
-        )
-
-        temp_out_path = os.path.join(
-            OUTPUT_DIR,
-            temp_out_name
-        )
-
-
-        # 最終動画
-        final_out_name = (
-            f"{base_name}_{unique_id}_annotated.mp4"
-        )
-
-        final_out_path = os.path.join(
-            OUTPUT_DIR,
-            final_out_name
-        )
-
-
+    deadline = time.monotonic()+210
+    for i,f in enumerate(files):
+        row = dict(name=f.filename)
+        results.append(row)
+        key = uuid.uuid4()
+        final = root/(key.hex+".mp4")
         try:
-
-            # =====================================
-            # アップロード動画を保存
-            # =====================================
-
-            f.save(save_path)
-
-
-            # =====================================
-            # analysis.pyで動画解析
-            # =====================================
-
-            metrics = analysis.analyze_video(
-                save_path,
-                temp_out_path,
-                runner_height_m=height_m
-            )
-
-
-            # =====================================
-            # FFmpegでChrome対応MP4に変換
-            # =====================================
-
-            if os.path.exists(temp_out_path):
-
-                cmd = [
-                    "ffmpeg",
-
-                    "-y",
-
-                    "-i",
-                    temp_out_path,
-
-                    # H.264
-                    "-c:v",
-                    "libx264",
-
-                    # 画質
-                    "-preset",
-                    "ultrafast",
-
-                    "-crf",
-                    "23",
-
-                    # Chrome対応
-                    "-pix_fmt",
-                    "yuv420p",
-
-                    # Web再生しやすくする
-                    "-movflags",
-                    "+faststart",
-
-                    # 音声なし
-                    "-an",
-
-                    final_out_path
-                ]
+            ext = Path(f.filename).suffix.lower()
+            if ext not in ALLOWED_EXTS:
+                raise ValueError("対応していない動画形式です。")
+            try:
+                start=float(request.form.get(f"start{i}","0"))
+                if not 0<=start<=3600:
+                    raise ValueError()
+            except ValueError:
+                raise ValueError("開始位置を選び直してください。")
+            with tempfile.TemporaryDirectory(dir=UPLOAD_DIR,prefix="runner-") as folder:
+                src = str(Path(folder)/("input"+ext))
+                tmp = str(Path(folder)/"temp.mp4")
+                f.save(src)
+                begin,cpu = time.monotonic(),time.process_time()
+                metrics = analysis.analyze_video(src,tmp,None,start,request.form.get(f"condition{i}"),deadline,
+                                                 request.form.get("mode")!="detail")
+                subprocess.run([shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe(),
+                    "-loglevel","error","-i",tmp,"-c:v","libx264","-preset","ultrafast","-threads","1",
+                    "-pix_fmt","yuv420p","-movflags","+faststart","-an",str(final)],
+                    timeout=max(.01,deadline-time.monotonic()),check=True)
+                row.update(metrics,key=key.hex,video_url=url_for("video",key=key),
+                           elapsed=round(time.monotonic()-begin,2),cpu=round(time.process_time()-cpu,2),
+                           rss=round(psutil.Process().memory_info().rss/1048576))
+        except ValueError as exc:
+            row["error"]=str(exc)
+        except (TimeoutError,subprocess.TimeoutExpired):
+            row["error"]="時間切れです。短い動画で再試行してください。"
+        except Exception:
+            app.logger.exception("Analysis failed")
+            row["error"]="解析できません。短いMP4で再試行してください。"
+        finally:
+            if "error" in row:
+                final.unlink(missing_ok=True)
+    response = app.make_response(render_template("result.html",results=results))
+    for row in results:
+        if "key" in row:
+            response.set_cookie("clip_"+row["key"],hashlib.sha256((secret+row["key"]).encode()).hexdigest(),max_age=ttl,httponly=True,samesite="Strict",secure=request.is_secure or bool(os.getenv("RENDER")))
+    return response
 
 
-                # FFmpeg実行
-                process = subprocess.run(
-                    cmd,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL
-                )
-
-
-                # =====================================
-                # FFmpeg失敗時
-                # =====================================
-
-                if process.returncode != 0:
-
-                    # 最終ファイルがあれば削除
-                    if os.path.exists(final_out_path):
-                        os.remove(final_out_path)
-
-                    # 仮動画を最終動画として使用
-                    if os.path.exists(temp_out_path):
-
-                        os.replace(
-                            temp_out_path,
-                            final_out_path
-                        )
-
-
-                # =====================================
-                # FFmpeg成功時
-                # =====================================
-
-                else:
-
-                    # 仮動画を削除
-                    if os.path.exists(temp_out_path):
-
-                        os.remove(
-                            temp_out_path
-                        )
-
-
-            else:
-
-                raise Exception(
-                    "解析後の動画ファイルが作成されませんでした"
-                )
-
-
-            # =====================================
-            # 結果を保存
-            # =====================================
-
-            results.append({
-
-                "name": f.filename,
-
-
-                # 動画URL
-                "video_url": url_for(
-                    "static",
-                    filename=f"outputs/{final_out_name}"
-                ),
-
-
-                # 前傾角度
-                "trunk_lean_deg": round(
-                    float(
-                        metrics.get(
-                            "trunk_lean_deg",
-                            0
-                        )
-                    ),
-                    1
-                ),
-
-
-                # ピッチ
-                "cadence_spm": round(
-                    float(
-                        metrics.get(
-                            "cadence_spm",
-                            0
-                        )
-                    ),
-                    1
-                ),
-
-
-                # 左ストライド
-                "stride_l_m": round(
-                    float(
-                        metrics.get(
-                            "stride_l_m",
-                            0
-                        )
-                    ),
-                    2
-                ),
-
-
-                # 右ストライド
-                "stride_r_m": round(
-                    float(
-                        metrics.get(
-                            "stride_r_m",
-                            0
-                        )
-                    ),
-                    2
-                ),
-
-
-                # アドバイス
-                "advices": metrics.get(
-                    "advices",
-                    [
-                        "フォームを確認してください。"
-                    ]
-                )
-
-            })
-
-
-        # =====================================
-        # エラー処理
-        # =====================================
-
-        except Exception as e:
-
-            results.append({
-                "name": f.filename,
-                "error": str(e)
-            })
-
-
-    # =====================================
-    # 結果ページ
-    # =====================================
-
-    return render_template(
-        "result.html",
-        results=results,
-        height_cm=height_cm
-    )
-
-
-# =====================================
-# Flask起動
-# =====================================
-
-if __name__ == "__main__":
-
-    app.run(
-        debug=True,
-        host="127.0.0.1",
-        port=5002
-    )
+if __name__=="__main__":
+    app.run(port=5002)

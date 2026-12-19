@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
 import os
@@ -94,600 +94,258 @@ POSE_CONNECTIONS = [
 # 骨格を動画に描画する
 # ==========================================
 
-def draw_skeleton(frame, landmarks):
-
-    height, width = frame.shape[:2]
-
-    points = []
-
-    # ランドマークの座標をピクセル座標に変換
-    for landmark in landmarks:
-
-        x = int(landmark.x * width)
-        y = int(landmark.y * height)
-
-        points.append((x, y))
-
-    # ------------------------------
-    # 骨格の線
-    # ------------------------------
-
-    for start, end in POSE_CONNECTIONS:
-
-        if start >= len(points):
-            continue
-
-        if end >= len(points):
-            continue
-
-        x1, y1 = points[start]
-        x2, y2 = points[end]
-
-        cv2.line(
-            frame,
-            (x1, y1),
-            (x2, y2),
-            (0, 255, 0),
-            3
-        )
-
-    # ------------------------------
-    # 関節の点
-    # ------------------------------
-
-    for x, y in points:
-
-        cv2.circle(
-            frame,
-            (x, y),
-            5,
-            (0, 0, 255),
-            -1
-        )
-
-        cv2.circle(
-            frame,
-            (x, y),
-            7,
-            (255, 255, 255),
-            1
-        )
-
-
-# ==========================================
-# 前傾角度を計算
-# ==========================================
-
-def calculate_trunk_angle(landmarks):
-
-    try:
-
-        # 左右の肩の中央
-        shoulder_x = (
-            landmarks[11].x +
-            landmarks[12].x
-        ) / 2
-
-        shoulder_y = (
-            landmarks[11].y +
-            landmarks[12].y
-        ) / 2
-
-        # 左右の腰の中央
-        hip_x = (
-            landmarks[23].x +
-            landmarks[24].x
-        ) / 2
-
-        hip_y = (
-            landmarks[23].y +
-            landmarks[24].y
-        ) / 2
-
-        dx = shoulder_x - hip_x
-        dy = hip_y - shoulder_y
-
-        angle = math.degrees(
-            math.atan2(
-                abs(dx),
-                abs(dy)
-            )
-        )
-
-        return angle
-
-    except Exception:
-
-        return 0.0
-
-
-# ==========================================
-# メイン解析
-# ==========================================
-
-def analyze_video(
-    video_path,
-    output_path,
-    runner_height_m=1.65
-):
-
-    # モデルが存在するか確認
-    if not os.path.exists(MODEL_PATH):
-
-        raise Exception(
-            "pose_landmarker_lite.task が見つかりません。\n"
-            f"現在探している場所:\n{MODEL_PATH}"
-        )
-
-
-    # ----------------------------------
-    # 動画を開く
-    # ----------------------------------
-
-    cap = cv2.VideoCapture(video_path)
-
-    if not cap.isOpened():
-
-        raise Exception(
-            "動画ファイルを開けませんでした"
-        )
-
-
-    width = int(
-        cap.get(
-            cv2.CAP_PROP_FRAME_WIDTH
-        )
-    )
-
-    height = int(
-        cap.get(
-            cv2.CAP_PROP_FRAME_HEIGHT
-        )
-    )
-
-    fps = cap.get(
-        cv2.CAP_PROP_FPS
-    )
-
-    if fps <= 0:
-
-        fps = 30.0
-
-
-    # ----------------------------------
-    # 出力動画（スマホの高解像度動画を軽量化）
-    # ----------------------------------
-
-    # 骨格検出は従来どおり最大幅640pxで行う。
-    # 保存動画は長辺を最大1280pxにして、4Kなどの動画の
-    # エンコード負荷とファイルサイズを抑える。
-    max_output_dimension = 720
-    output_scale = min(
-        1.0,
-        max_output_dimension / max(width, height)
-    )
-
-    output_width = max(2, int(width * output_scale) // 2 * 2)
-    output_height = max(2, int(height * output_scale) // 2 * 2)
-
-    fourcc = cv2.VideoWriter_fourcc(
-        *"mp4v"
-    )
-
-    out = cv2.VideoWriter(
-        output_path,
-        fourcc,
-        fps,
-        (output_width, output_height)
-    )
-
-
-    if not out.isOpened():
-
-        cap.release()
-
-        raise Exception(
-            "出力動画を作成できませんでした"
-        )
-
-
-    # ==================================
-    # MediaPipe設定
-    # ==================================
-
-    base_options = python.BaseOptions(
-        model_asset_path=MODEL_PATH
-    )
-
-
-    options = vision.PoseLandmarkerOptions(
-
-        base_options=base_options,
-
-        running_mode=
-        vision.RunningMode.VIDEO,
-
-        num_poses=1,
-
-        min_pose_detection_confidence=0.5,
-
-        min_pose_presence_confidence=0.5,
-
-        min_tracking_confidence=0.5
-    )
-
-
-    # ==================================
-    # 測定用データ
-    # ==================================
-
-    frame_count = 0
-
-    detected_frames = 0
-
-    trunk_angles = []
-
-    left_ankle_positions = []
-
-    right_ankle_positions = []
-
-
-    # ==================================
-    # PoseLandmarker開始
-    # ==================================
-
-    with vision.PoseLandmarker.create_from_options(
-        options
-    ) as landmarker:
-
-
-        while True:
-
-            success, frame = cap.read()
-
-
-            if not success:
-
-                break
-
-            # 出力用フレームを最大1280pxに縮小する。
-            # 解析用フレームは元の画質から従来どおり別に作る。
-            if (frame.shape[1] != output_width or
-                    frame.shape[0] != output_height):
-                output_frame = cv2.resize(
-                    frame,
-                    (output_width, output_height),
-                    interpolation=cv2.INTER_AREA
-                )
+import time
+
+
+def coaching(samples, condition, total, hz):
+    if condition not in ("side","accel"):
+        return dict(note="脚の動きを見るには、真横から撮影して走行区間を指定してください。")
+    if len(samples)<max(12,hz,0.6*total):
+        return dict(note="両脚を確認できるコマが不足しています。全身が1秒以上見える場面を選んでください。")
+    low,high = np.percentile(samples,[10,90],axis=0)
+    span = high-low
+    if min(span)<20:
+        return dict(note="膝の曲げ伸ばしを十分に確認できません。走っている区間を選び直してください。")
+    stats = f"膝の角度の変化幅は左 {span[0]:.0f}°、右 {span[1]:.0f}°。両脚が見えた{len(samples)}コマの中央80%で計算しました。"
+    if abs(span[0]-span[1])>=15:
+        side = "左" if span[0]<span[1] else "右"
+        focus = f"{side}脚の変化幅が小さく映っています。撮影角度や脚の重なりでも差が出ます。"
+        drill = "ゆっくり足踏みして左右のリズムを確認。続けて軽く走り、反対側から撮っても同じ脚に差が出るか見てみましょう。"
+    elif condition=="accel":
+        focus = "加速中の脚の切り替えに注目しましょう。"
+        drill = "歩きから軽いランに移り、少しずつテンポを上げます。最初の数歩で左右のリズムが乱れないか動画で確認しましょう。"
+    else:
+        focus = "一定の速さで脚を切り替えるリズムに注目しましょう。"
+        drill = "軽いスキップからゆったりしたランにつなげます。切り替えた後も左右の足音が一定か聞いてみましょう。"
+    return dict(stats=stats,focus=focus,drill=drill)
+
+
+class Tracker:
+    def __init__(self, point):
+        self.point = point
+        self.last = None
+        self.lost = False
+
+    def select(self, poses, frame):
+        if self.lost:
+            return
+        h,w = frame.shape[:2]
+        candidates = []
+        for pose in poses:
+            if min(p.visibility for p in [pose[i] for i in (11,12,23,24)])<.45:
+                continue
+            xy = np.array([(p.x*w,p.y*h) for p in pose])
+            shoulder, hip = xy[11:13].mean(0), xy[23:25].mean(0)
+            center = (shoulder+hip)/2
+            scale = np.linalg.norm(shoulder-hip)
+            if scale < 10 or not (0<=center[0]<w and 0<=center[1]<h):
+                continue
+            x,y = center.astype(int)
+            d = max(2,int(scale*.13))
+            color = frame[max(0,y-d):y+d,max(0,x-d):x+d].mean((0,1))
+            if self.last is None:
+                score = np.linalg.norm(center-self.point*[w,h])/scale
+                if score>.75:
+                    continue
             else:
-                output_frame = frame.copy()
-
-            # --------------------------
-            # 時間
-            # --------------------------
-
-            timestamp_ms = int(
-                (
-                    frame_count /
-                    fps
-                ) * 1000
-            )
-
-
-            # --------------------------
-            # 骨格検出を軽量化
-            # 2フレームに1回だけ推論し、中間フレームは直前の骨格を使う。
-            # 動画の出力FPSは維持しつつ、CPU負荷を大きく下げる。
-            # --------------------------
-
-            landmarks = None
-
-            if frame_count % 2 == 0:
-                detection_frame = frame
-
-                max_detection_width = 480
-
-                if width > max_detection_width:
-                    detection_height = max(
-                        1,
-                        int(height * max_detection_width / width)
-                    )
-                    detection_frame = cv2.resize(
-                        frame,
-                        (max_detection_width, detection_height),
-                        interpolation=cv2.INTER_AREA
-                    )
-
-                rgb_frame = cv2.cvtColor(
-                    detection_frame,
-                    cv2.COLOR_BGR2RGB
-                )
-
-                mp_image = mp.Image(
-                    image_format=mp.ImageFormat.SRGB,
-                    data=rgb_frame
-                )
-
-                result = landmarker.detect_for_video(
-                    mp_image,
-                    timestamp_ms
-                )
-
-                if result.pose_landmarks:
-                    last_landmarks = result.pose_landmarks[0]
-                else:
-                    last_landmarks = None
-
-            if frame_count % 2 == 1:
-                # 直前の解析結果を中間フレームにも利用
-                pass
-
-            landmarks = locals().get("last_landmarks")
-
-            if landmarks is not None:
-                detected_frames += 1
-
-
-                # 骨格を描画
-                draw_skeleton(
-                    output_frame,
-                    landmarks
-                )
-
-
-                # --------------------------
-                # 前傾角度
-                # --------------------------
-
-                trunk_angle = (
-                    calculate_trunk_angle(
-                        landmarks
-                    )
-                )
-
-                trunk_angles.append(
-                    trunk_angle
-                )
-
-
-                # --------------------------
-                # 足首位置
-                # --------------------------
-
-                left_ankle_positions.append(
-                    landmarks[27].x
-                )
-
-                right_ankle_positions.append(
-                    landmarks[28].x
-                )
-
-
-                # --------------------------
-                # 前傾角度を画面表示
-                # --------------------------
-
-                cv2.putText(
-
-                    output_frame,
-
-                    f"Trunk: {trunk_angle:.1f} deg",
-
-                    (30, 50),
-
-                    cv2.FONT_HERSHEY_SIMPLEX,
-
-                    1.0,
-
-                    (255, 255, 255),
-
-                    3,
-
-                    cv2.LINE_AA
-                )
-
-
-                cv2.putText(
-
-                    output_frame,
-
-                    f"Trunk: {trunk_angle:.1f} deg",
-
-                    (30, 50),
-
-                    cv2.FONT_HERSHEY_SIMPLEX,
-
-                    1.0,
-
-                    (0, 0, 0),
-
-                    2,
-
-                    cv2.LINE_AA
-                )
-
-
-            # ==================================
-            # フレーム保存
-            # ==================================
-
-            out.write(
-                output_frame
-            )
-
-
-            frame_count += 1
-
-
-    # ==================================
-    # 終了
-    # ==================================
-
-    cap.release()
-
-    out.release()
-
-
-    # ==================================
-    # 平均前傾角度
-    # ==================================
-
-    if len(trunk_angles) > 0:
-
-        trunk_lean_deg = float(
-            np.mean(
-                trunk_angles
-            )
-        )
-
-    else:
-
-        trunk_lean_deg = 0.0
-
-
-    # ==================================
-    # ストライド推定
-    # ==================================
-
-    # 足首の横方向の移動量から簡易推定
-    if len(left_ankle_positions) > 1:
-
-        left_range = (
-            max(left_ankle_positions)
-            -
-            min(left_ankle_positions)
-        )
-
-        stride_l_m = (
-            left_range
-            *
-            runner_height_m
-            *
-            1.8
-        )
-
-    else:
-
-        stride_l_m = 0.0
-
-
-    if len(right_ankle_positions) > 1:
-
-        right_range = (
-            max(right_ankle_positions)
-            -
-            min(right_ankle_positions)
-        )
-
-        stride_r_m = (
-            right_range
-            *
-            runner_height_m
-            *
-            1.8
-        )
-
-    else:
-
-        stride_r_m = 0.0
-
-
-    # ==================================
-    # ピッチ簡易推定
-    # ==================================
-
-    duration_sec = (
-        frame_count /
-        fps
-    )
-
-
-    if duration_sec > 0 and detected_frames > 0:
-
-        # 仮の歩数推定
-        estimated_steps = max(
-            1,
-            int(
-                duration_sec * 3
-            )
-        )
-
-        cadence_spm = (
-            estimated_steps
-            /
-            duration_sec
-            *
-            60
-        )
-
-    else:
-
-        cadence_spm = 0.0
-
-
-    # ==================================
-    # アドバイス
-    # ==================================
-
-    advices = []
-
-
-    if detected_frames == 0:
-
-        advices.append(
-            "人物を検出できませんでした。"
-        )
-
-        advices.append(
-            "全身が映る横向きの動画を使用してください。"
-        )
-
-
-    else:
-
-        if trunk_lean_deg < 5:
-
-            advices.append(
-                "【体幹】上体がやや起きている可能性があります。少し前方へ進む意識を確認しましょう。"
-            )
-
-        elif trunk_lean_deg < 15:
-
-            advices.append(
-                "【体幹】前傾角度は比較的安定しています。体幹を保ちながら走りましょう。"
-            )
-
-        else:
-
-            advices.append(
-                "【体幹】前傾が大きめです。腰から折れすぎていないか確認しましょう。"
-            )
-
-
-    # ==================================
-    # 結果を返す
-    # ==================================
-
-    return {
-
-        "frame_count":
-        frame_count,
-
-        "detected_frames":
-        detected_frames,
-
-        "trunk_lean_deg":
-        trunk_lean_deg,
-
-        "cadence_spm":
-        cadence_spm,
-
-        "stride_l_m":
-        stride_l_m,
-
-        "stride_r_m":
-        stride_r_m,
-
-        "advices":
-        advices
-    }
+                prev,size,vel = self.last
+                delta = np.linalg.norm(color-self.color)
+                dist = np.linalg.norm(center-prev-vel)/size
+                if delta>85 or dist>.8 or not .65<scale/size<1.5:
+                    continue
+                score = dist + delta/150
+            candidates.append((score,center,scale,color,pose,xy))
+        candidates.sort(key=lambda c:c[0])
+        if not candidates or (len(candidates)>1 and candidates[1][0]-candidates[0][0]<.25):
+            self.lost = True
+            return
+        _,center,size,color,pose,xy = candidates[0]
+        if self.last is None:
+            self.color = color
+        velocity = center-self.last[0] if self.last else np.zeros(2)
+        self.last = center,size,velocity
+        return pose,xy
+
+
+class Run:
+    def __init__(self, number, point, start):
+        self.number = number
+        self.start = start
+        self.tracker = Tracker(np.asarray(point))
+        self.angles = []
+        self.samples = []
+        self.positions = []
+        self.joints = []
+
+    def record(self, frame, match):
+        pose,xy = match
+        heel = xy[29:31].mean(0)
+        toe = xy[31:33].mean(0)
+        scale = self.tracker.last[1]
+        foot = max(xy[27,1],xy[28,1])
+        self.positions.append((self.tracker.last[0][0],foot,scale,(toe[0]-heel[0])/scale,
+                               np.linalg.norm(xy[11]-xy[12])/scale))
+        self.joints.append(xy.astype(np.int16))
+        dx,dy = xy[11:13].mean(0)-xy[23:25].mean(0)
+        self.angles.append(math.degrees(math.atan2(abs(dx),-dy)))
+        knees = []
+        for j in (23,24):
+            if min(pose[k].visibility for k in (j,j+2,j+4))<.5:
+                continue
+            a,b = xy[[j,j+4]]-xy[j+2]
+            norm = np.linalg.norm(a)*np.linalg.norm(b)
+            if norm>1:
+                knees.append(math.degrees(math.acos(np.clip(a@b/norm,-1,1))))
+        if len(knees)==2:
+            self.samples.append(knees)
+
+    def summary(self,condition,hz):
+        n = len(self.angles)
+        ready = n>=max(8,hz)
+        lo,mid,hi = np.percentile(self.angles,[10,50,90])
+        return dict(number=self.number,start=round(self.start,2),duration=round(n/hz,2),
+                    lost=self.tracker.lost,detected=n,ready=ready,
+                    lean=round(float(mid),1),spread=round(float(hi-lo),1),
+                    coach=coaching(self.samples,condition,n,hz))
+
+
+def track_frame(runs,poses,frame,t,group):
+    matches = []
+    used = set()
+    for run in runs:
+        if run.tracker.lost:
+            continue
+        match = run.tracker.select(poses,frame)
+        if match:
+            key = id(match[0])
+            if key in used:
+                run.tracker.lost = True
+                for other,m in matches:
+                    if m[0] is match[0]:
+                        other.tracker.lost = True
+            used.add(key)
+            matches.append((run,match))
+    if group:
+        def center(p):
+            return np.mean([(p[j].x,p[j].y) for j in (11,12,23,24)],axis=0)
+        for pose in sorted(poses,key=lambda p:center(p)[0]):
+            if id(pose) in used or len(runs)>=100:
+                continue
+            run = Run(len(runs)+1,center(pose),t)
+            match = run.tracker.select([pose],frame)
+            if match:
+                runs.append(run)
+                matches.append((run,match))
+    for run,match in matches:
+        if not run.tracker.lost:
+            run.record(frame,match)
+
+
+def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
+    cap = cv2.VideoCapture(path)
+    out = None
+    group = point is None
+    runs = [] if group else [Run(1,point,0)]
+    try:
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        w,h = [int(cap.get(i)) for i in (3,4)]
+        if not 1<=fps<=240 or min(w,h)<16 or w*h>9000000:
+            raise ValueError("動画を読み込めません。MP4で再試行してください。")
+        cap.set(cv2.CAP_PROP_POS_MSEC,start*1000)
+        step = max(1,math.ceil(fps/24)) if fast else 1
+        def size(limit):
+            return tuple(max(2,int(n*min(1,limit/max(w,h)))//2*2) for n in (w,h))
+        shape = size(720)
+        out = cv2.VideoWriter(outpath,cv2.VideoWriter_fourcc(*"mp4v"),fps/step,shape)
+        if not out.isOpened():
+            raise RuntimeError()
+        opts = vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=MODEL_PATH),
+            running_mode=vision.RunningMode.VIDEO,num_poses=10)
+        count = 0
+        with vision.PoseLandmarker.create_from_options(opts) as detector:
+            i = 0
+            while cap.grab():
+                if time.monotonic()>deadline:
+                    raise TimeoutError()
+                if i>=fps*30:
+                    raise ValueError("選択位置から30秒以内に切り取ってください。")
+                i += 1
+                if (i-1)%step:
+                    continue
+                ok,img = cap.retrieve()
+                if not ok:
+                    raise RuntimeError()
+                frame = cv2.resize(img,shape)
+                small = cv2.resize(frame,size(480 if fast or not count else 720))
+                rgb = mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(small,cv2.COLOR_BGR2RGB))
+                poses = detector.detect_for_video(rgb,round((i-1)*1000/fps)).pose_landmarks
+                track_frame(runs,poses,frame,count*step/fps,group)
+                count += 1
+
+                if not group and runs[0].tracker.lost:
+                    break
+        hz = fps/step
+        entries = [r.summary(condition,hz) for r in runs if r.angles and
+                   (not group or len(r.angles)>=max(3,hz*.35))]
+        if not entries:
+            raise ValueError("追跡できませんでした。全身が大きく映る場面で試してください。")
+        for entry in entries:
+            if not entry['ready']:
+                continue
+            start = entry['start']
+            end = start+entry['duration']
+            peers = [other['lean'] for other in entries if other['ready'] and other is not entry
+                     and min(end,other['start']+other['duration'])-max(start,other['start'])
+                     >= .8*max(entry['duration'],other['duration'])]
+            if peers:
+                entry['difference'] = round(entry['lean']-float(np.median(peers)),1)
+                entry['peers'] = len(peers)
+        # Render from the original frames only after deciding which runner to show.
+        palette = ['#ffce36','#45eaff','#ff77c0','#98f450','#ff8755','#c6a0ff']
+        tracks = []
+        for e in entries:
+            run = runs[e['number']-1]
+            e['number'] = len(tracks)+1
+            e['color'] = palette[len(tracks)%len(palette)]
+            e['location'] = round(100*run.positions[0][0]/shape[0])
+            color = tuple(bytes.fromhex(e['color'][1:])[::-1])
+            tracks.append((round(run.start*hz),run.joints,color))
+        cap.release()
+        cap = cv2.VideoCapture(path)
+        cap.set(cv2.CAP_PROP_POS_MSEC,start*1000)
+        for k in range((count-1)*step+1):
+            if time.monotonic()>deadline:
+                raise TimeoutError()
+            if not cap.grab():
+                raise RuntimeError()
+            if k%step:
+                continue
+            ok,img = cap.retrieve()
+            if not ok:
+                raise RuntimeError()
+            frame = cv2.resize(img,shape)
+            for number,(offset,joints,color) in enumerate(tracks,1):
+                idx=k//step-offset
+                if not 0<=idx<len(joints):
+                    continue
+                points = joints[idx]
+                for u,v in POSE_CONNECTIONS:
+                    cv2.line(frame,tuple(points[u]),tuple(points[v]),color,2,cv2.LINE_AA)
+                center = tuple(points[[11,12,23,24]].mean(axis=0).astype(int))
+                label = str(number)
+                font = cv2.FONT_HERSHEY_SIMPLEX
+                scale = .62 if number<100 else .45
+                (tw,th),_ = cv2.getTextSize(label,font,scale,2)
+                radius = max(14,tw//2+4)
+                x = int(np.clip(center[0],radius,shape[0]-radius))
+                y = int(np.clip(center[1],radius,shape[1]-radius))
+                cv2.circle(frame,(x,y),radius,(18,28,39),-1,cv2.LINE_AA)
+                cv2.circle(frame,(x,y),radius,color,2,cv2.LINE_AA)
+                cv2.putText(frame,label,(x-tw//2,y+th//2),font,scale,(255,255,255),2,cv2.LINE_AA)
+            out.write(frame)
+        return dict(runners=entries,group=group,limit=len(runs)>=100,
+                    phase={"side":"一定速","accel":"加速"}.get(condition,"区間指定なし"))
+    finally:
+        cap.release()
+        if out is not None:
+            out.release()

@@ -1,0 +1,51 @@
+<section id="library" style="margin-top:22px;background:white;color:#16354a;padding:16px;cursor:auto;border-radius:16px">
+<h2>登録した走り</h2>
+<p>本人の許可を得て登録してください。名前と解析記録はこのブラウザ内だけに残ります。動画や写真は登録されません。共用端末では他の利用者にも見えます。</p>
+<div id="history"></div>
+</section>
+<script>
+(()=>{
+ const list=document.querySelector('#history'),key='runninganalyzer.records.v1'
+ const read=()=>JSON.parse(localStorage.getItem(key)||'[]')
+ function draw(){
+   try{
+     const records=read()
+     list.textContent=records.length?'':'まだ登録はありません。'
+     records.forEach((item,index)=>{
+       const block=document.createElement('details'),title=document.createElement('summary')
+       title.textContent=(item.number?item.number+'番　':'')+item.name+'　'+item.date+(item.lane?'　第'+item.lane+'レーン':'')
+       const p=document.createElement('p')
+       p.style.whiteSpace='pre-line'
+       p.style.overflowWrap='anywhere'
+       p.textContent=item.text.replace(/　#[0-9]+　/,'　')
+       const del=document.createElement('button')
+       del.textContent='この記録を削除'
+       del.onclick=()=>{
+         if(!confirm('この記録を削除しますか？'))return
+         try{localStorage.setItem(key,JSON.stringify(read().filter(r=>r.uid!==item.uid)));draw()}
+         catch{del.textContent='削除できませんでした'}
+       }
+       block.append(title,p,del);list.append(block)
+     })
+   }catch{list.textContent='ブラウザの保存設定を確認してください。'}
+ }
+ document.querySelectorAll('.save').forEach(f=>{
+   f.onsubmit=e=>{
+     e.preventDefault()
+     const name=f.querySelector('input').value.trim(),msg=f.querySelector('output')
+
+     try{
+       const d=f.dataset
+       const item={uid:crypto.randomUUID(),name:name||'走行記録',number:d.number,date:new Date().toLocaleString('ja-JP'),
+         text:d.phase+'　'+d.start+'秒から'+d.duration+'秒間'+String.fromCharCode(10)+f.previousElementSibling.innerText}
+       localStorage.setItem(key,JSON.stringify([item,...read()]))
+       msg.textContent=d.number+'番を登録しました'
+       f.querySelector('button').disabled=true
+       draw()
+     }catch{msg.textContent='登録できません。ブラウザの保存設定を確認してください。'}
+   }
+ })
+ window.addEventListener('storage',draw)
+ draw()
+})()
+</script>

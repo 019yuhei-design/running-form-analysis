@@ -3,41 +3,119 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>ランニングフォーム解析｜走り方を動画でチェック</title>
-    <meta name="description" content="走っている動画をアップロードするだけ。AIでランニングフォームを解析し、骨格の動きや前傾角度などを確認できる無料のWebアプリです。スマホ・パソコン対応。">
+    <title>sprinteranalyzer ｜ ランニングフォーム解析｜走り方を動画でチェック</title>
+    <meta name="description" content="短距離走の動画からAIが走者の姿勢を推定し、骨格の動きや体幹の傾きを表示します。スマホ・パソコン対応。">
     <meta name="keywords" content="ランニングフォーム解析,走り方分析,ランニング,陸上競技,フォームチェック,動画解析">
+    <link rel="canonical" href="https://running-form-analysis-1.onrender.com/">
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"sprinteranalyzer","url":"https://running-form-analysis-1.onrender.com/","inLanguage":"ja"}</script>
     <meta name="robots" content="index,follow">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="ランニングフォーム解析">
+    <meta property="og:title" content="sprinteranalyzer">
     <meta property="og:description" content="走っている動画からフォームをチェック。スマホ・パソコンで使えるランニング解析アプリ。">
     <meta property="og:url" content="https://running-form-analysis-1.onrender.com/">
     <meta name="theme-color" content="#1769aa">
-    <style>
-        * { box-sizing: border-box; }
-        body { font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; padding: 24px 16px; background: #f5f7fa; color: #243247; }
-        .card { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); }
-        h1 { font-size: clamp(24px, 5vw, 32px); margin-top: 0; }
-        p { line-height: 1.7; }
-        label { display: block; font-weight: bold; margin: 18px 0 8px; }
-        input[type="number"], input[type="file"] { display: block; width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; font-size: 16px; }
-        button { width: 100%; padding: 14px; margin-top: 22px; background: #1769aa; color: white; border: none; border-radius: 8px; font-size: 17px; font-weight: bold; cursor: pointer; }
-        button:hover { background: #12558b; }
-        .note { color: #526174; font-size: 14px; }
-        @media (max-width: 480px) { body { padding: 12px; } .card { padding: 20px 16px; } }
-    </style>
-</head>
-<body>
-    <main class="card">
-        <h1>🏃‍♂️ ランニングフォーム解析</h1>
-        <p>走っている動画をアップロードして、フォームをチェックしましょう。</p>
-        <form action="/analyze" method="POST" enctype="multipart/form-data">
-            <label for="height_cm">身長（cm）</label>
-            <input id="height_cm" type="number" name="height_cm" value="165" min="1" max="250" inputmode="numeric">
-            <label for="videos">解析する動画</label>
-            <input id="videos" type="file" name="videos" accept="video/*" multiple required>
-            <p class="note">スマートフォン・パソコンから動画を選べます。動画の長さや画質によって解析に時間がかかる場合があります。</p>
-            <button type="submit">解析を開始する</button>
-        </form>
-    </main>
-</body>
-</html>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#132c44;font:16px/1.6 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:22px 14px 56px}
+h1{letter-spacing:-1.4px;font:italic 900 29px Arial;margin:0 0 20px}h1 span{color:#00765e}
+form{background:white;padding:clamp(14px,4vw,30px);border-radius:20px;box-shadow:0 6px 32px #0c31500a}
+h2{font-size:20px;margin:0 0 12px}p{margin:10px 0}.note,summary{font-size:14px;color:#486179}
+button,select,input{font:inherit;cursor:pointer;max-width:100%;min-height:46px}
+select,input[type=file]{width:100%;border:1px solid #c9d6df;padding:9px;border-radius:12px;background:white;color:inherit}
+input::file-selector-button,button{background:#12324c;color:white;border:none;font-weight:700;border-radius:10px;padding:10px 14px}
+input::file-selector-button{margin-right:10px}
+button[type=submit]{background:#00765e;width:100%;padding:15px}
+article{border-top:1px solid #dae4eb;margin-top:18px;padding-top:16px}
+h3{margin:0 0 10px;overflow-wrap:anywhere;font-size:17px}
+section{position:relative;background:#101d29;border-radius:12px;overflow:hidden}
+video{width:100%;display:block;cursor:crosshair}
+i{position:absolute;transform:translate(-50%,-50%);pointer-events:none;width:34px;height:34px;border:3px solid white;box-shadow:0 0 0 4px #00ab79;border-radius:50%}
+input[type=range]{accent-color:#00765e;width:100%;margin:0}
+.lanes{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:8px}
+.lanes button{background:#e9eff4;color:#243b51;padding:4px;font-size:14px}
+canvas{width:100%;display:block;border-radius:7px;margin-bottom:4px}
+.lanes [aria-pressed=true]{background:#00765e;color:white;outline:2px solid #00765e}
+[role=status]{color:#006550;font-weight:700}
+label{display:block;font-weight:650;margin:14px 0 6px}summary{cursor:pointer;padding:14px 0}
+.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin-bottom:10px}.keys button{padding:10px 0;font-size:20px}.keys button:hover{background:#00765e}button:disabled{opacity:.6}</style></head>
+<body><main>
+<h1>sprinter<span>analyzer</span></h1>
+<div style="margin:0 0 20px">
+<strong style="font-size:20px">短距離の走りを、動画で振り返ろう</strong>
+<p>sprinteranalyzer は、AIで走者の姿勢を読み取るフォーム分析アプリです。骨格を重ねた動画で、体幹の傾きや走り方の特徴を確認できます。</p>
+<details><summary>撮影のコツと、分析でわかること</summary>
+<p>走者の全身が大きく映り、重なる時間の短い動画がおすすめです。途中から映った人にも番号が付きます。</p>
+<p>膝の曲げ伸ばしや練習例も見たいときは、真横から撮った動画を選び、「設定を変更」で加速中か一定の速さかを指定してください。両脚が十分に映っているときに表示します。</p>
+<p>結果はニックネームを付けて、このブラウザに保存できます。</p>
+</details></div>
+<form action="/analyze" method="POST" enctype="multipart/form-data">
+<h2>走者全員をまとめて分析</h2>
+<input id="videos" name="videos" type="file" accept="video/*" multiple required>
+<p class="note">開始位置から30秒以内。最大4本、合計120MBまで。</p>
+<p>動画に付いた番号を確認して、残したい人の走りを登録できます。</p>
+<div id="clips"></div>
+<template><article>
+<h3></h3>
+<details><summary>設定を変更（開始位置・区間）</summary>
+<video playsinline muted preload="auto"></video>
+<div class="note">開始位置　<output>0.0</output> 秒</div>
+<input type="range" min="0" step=".01" value="0" aria-label="開始位置">
+<label>撮影した区間
+<select class="condition"><option value="">指定なし（全員の特徴）</option><option value="accel">真横から・加速中</option><option value="side">真横から・一定の速さ</option><option value="other">その他（骨格表示のみ）</option></select></label>
+</details></article></template>
+<div id="actions" hidden>
+<details><summary>画質設定（高速）</summary><select name="mode"><option value="fast">高速（最大24コマ/秒）</option><option value="detail">精細（全コマ）</option></select></details>
+<button type="submit">全員を分析する</button>
+<p id="state" role="status"></p></div>
+<p class="note">使用許可のある動画だけを選んでください。動画は解析用サーバーに送信されます。元動画は処理後に削除します。結果動画はこのブラウザで30分間再生できます。</p>
+</form>{% include 'registry.html' %}</main>
+<script>
+const form=document.querySelector('form'), files=document.querySelector('#videos'),
+clips=document.querySelector('#clips'), statusBox=document.querySelector('#state'), btn=form.querySelector('[type=submit]')
+let urls=[]
+files.onchange=()=>{
+ urls.forEach(url=>URL.revokeObjectURL(url))
+ urls=[]
+ clips.replaceChildren()
+ statusBox.textContent=''
+ const list=Array.from(files.files)
+ files.setCustomValidity(list.length>4||list.reduce((n,f)=>n+f.size,0)>120*1024*1024?'4本、合計120MB以内で選び直してください。':'')
+ document.querySelector('#actions').hidden=!files.reportValidity()||!list.length
+ if(!files.validity.valid)return
+ list.forEach((file,n)=>{
+   const node=document.querySelector('template').content.cloneNode(true)
+   const get=s=>node.querySelector(s)
+   const v=get('video'),slider=get('input'),clock=get('output')
+   get('h3').textContent=file.name
+   get('select').name='condition'+n
+   slider.name='start'+n
+   v.onloadedmetadata=()=>{slider.max=Math.max(0,v.duration-.05)}
+   slider.oninput=()=>{clock.value=(+slider.value).toFixed(2);v.currentTime=+slider.value}
+   v.src=URL.createObjectURL(file)
+   urls.push(v.src)
+   clips.append(node)
+ })
+}
+form.onsubmit=async e=>{
+ e.preventDefault()
+ if(btn.disabled)return
+ btn.disabled=true
+ const body=new FormData(form)
+ files.disabled=true
+ let t=0
+ const tick=()=>statusBox.textContent='全員の走りを分析中… '+t+++'秒'
+ tick()
+ const timer=setInterval(tick,1000)
+ try{
+   const res=await fetch('/analyze',{method:'POST',body})
+   if(!res.ok)throw Error()
+   const page=await res.text()
+   clearInterval(timer)
+   urls.forEach(url=>URL.revokeObjectURL(url))
+   document.open();document.write(page);document.close()
+ }catch{
+   clearInterval(timer);files.disabled=btn.disabled=false
+   statusBox.textContent='送信できませんでした。通信環境や動画サイズを確認して再試行してください。'
+ }
+}
+</script></body></html>

@@ -1,9 +1,9 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>解析結果 - 走り方分析アプリ</title>
+    <title>sprinteranalyzer ｜ 解析結果</title>
     <style>
         body { font-family: 'Helvetica Neue', Arial, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; color: #333; }
         .container { max-width: 1000px; margin: 0 auto; }
@@ -20,49 +20,81 @@
         .advice-title { font-weight: bold; color: #2b6cb0; margin-bottom: 8px; display: flex; items: center; }
         .advice-item { font-size: 14px; margin-bottom: 6px; color: #2d3748; }
         .back-btn { display: inline-block; padding: 10px 20px; background: #4a5568; color: white; text-decoration: none; border-radius: 6px; font-weight: bold; }
-    </style>
+    .result-card{overflow-wrap:anywhere}button,a{display:inline-block;padding:14px;font-size:16px}video{max-height:65vh} @media(max-width:650px){.result-card{display:block;padding:14px}body{padding:8px}}</style>
 </head>
-<body>
-    <div class="container">
-        <h1>📊 走り方・フォーム解析レポート</h1>
-        <p style="text-align: center;"><a href="/" class="back-btn">⬅ もう一度別の動画を分析する</a></p>
-        
-        {% for r in results %}
-        <div class="result-card">
-            <div class="video-box">
-                <h3>🎥 解析済み動画 ({{ r.name }})</h3>
-                {% if r.error %}
-                    <p style="color: red; font-weight: bold;">エラー: {{ r.error }}</p>
-                {% else %}
-                    <!-- ここで骨格線がついた動画を直接再生できます！ -->
-                    <video src="{{ r.video_url }}" controls></video>
-                {% endif %}
-            </div>
-            
-            <div class="data-box">
-                <h3>📊 フォーム測定数値</h3>
-                {% if not r.error %}
-                <div class="metrics-grid">
-                    <div class="metric-item">
-                        <div class="metric-label">前傾角度</div>
-                        <div class="metric-value">{{ r.trunk_lean_deg }}°</div>
-                    </div>
-
-
-
-                </div>
-                
-                <h3>トップ選手とのフォーム比較</h3><p>比較対象：サニブラウン、桐生祥秀、多田修平、山縣亮太。参考骨格データの準備が必要なため、現在は比較結果を表示できません。</p>
-                <div class="advice-box">
-                    <div class="advice-title">💡 フォーム改善アドバイス</div>
-                    {% for adv in r.advices %}
-                        <div class="advice-item">{{ adv }}</div>
-                    {% endfor %}
-                </div>
-                {% endif %}
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-</body>
-</html>
+<body><main class="container"><h1 style="font:italic 900 26px Arial">sprinter<span style="color:#00765e">analyzer</span></h1><h2>解析結果</h2>
+<a href="/">別の動画を分析</a>
+<style>
+.container{max-width:760px}body{color:#18334b;line-height:1.6}
+.result-card{display:block;padding:16px}
+.picker button{background:#16354a}.picker button[aria-pressed=true]{background:#00765e;outline:3px solid #90e5cf}.run{border-top:1px solid #ccd8e2;padding:16px 0;margin-top:15px}
+.run h3{margin:0 0 6px}.tag{background:#12324c;color:white;border-radius:10px;padding:6px 12px}
+button,input,select{font:inherit;padding:10px;border:1px solid #bdced9;border-radius:9px;max-width:100%;min-height:44px}
+button{background:#00765e;color:white;cursor:pointer}button:disabled{background:#697d86}
+.save{display:flex;flex-wrap:wrap;gap:8px}.save input{flex:1;min-width:130px}
+summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
+.metrics{background:#eff5fa;padding:12px;border-radius:10px}
+</style>
+{% for r in results %}
+<article class="result-card"><div class="video-box"><h3>{{r.name}}</h3>
+{% if r.error %}<p role="alert">{{r.error}}</p>
+{% else %}
+<video controls playsinline src="{{r.video_url}}"></video>
+<button onclick="removeClip(this)">動画を削除</button>
+<small>30分後に再生期限が切れます。</small>
+<h2>動画の番号から走者を選ぶ</h2>
+<p>番号を押すと、その人の走りと登録ボタンが表示されます。番号は動画ごとに付き、追跡が途切れると同じ人に別の番号が付くことがあります。観客が含まれる場合もあります。</p>
+{% if r.limit %}<p>追跡上限に達しました。短い動画をお試しください。</p>{% endif %}
+<div class="picker" style="display:flex;gap:8px;flex-wrap:wrap">
+{% for a in r.runners %}<button type="button" aria-pressed="{{'true' if loop.first else 'false'}}" onclick="pick(this,{{loop.index0}},{{a.start}})" style="border-bottom:5px solid {{a.color}}">{{a.number}}番</button>{% endfor %}
+</div>
+{% for a in r.runners %}
+<div class="run" {% if not loop.first %}hidden{% endif %}>
+<h3><span class="tag">{{a.number}}番</span>　{{a.start}}秒から {{a.duration}}秒間</h3>
+<button type="button" onclick="replay(this,{{a.start}})">この人の場面を見る</button>
+{% if a.lost %}<small>途中で追跡が途切れました</small>{% endif %}
+{% if a.ready %}
+<div class="features">
+<p class="metrics">体幹の傾き {{a.lean}}°　変化幅 {{a.spread}}°</p>
+{% if a.peers %}<p>同じ時間帯に映った他の{{a.peers}}人の中央値と比べて、体幹の傾きは{% if a.difference==0 %}同じです。{% else %}{{a.difference|abs}}°{{'大きく' if a.difference>0 else '小さく'}}映っています。{% endif %} 撮影角度で変わるため、走力の評価には使えません。</p>{% endif %}
+<p>画面の垂直線からの傾きは、{% if a.spread >= 10 %}この区間で10°以上変化しています。加速やカメラの動きも確認しましょう。{% else %}この区間では変化幅が10°未満でした。{% endif %}</p>
+{% if a.coach.stats %}<p>{{a.coach.stats}}</p><strong>{{a.coach.focus}}</strong>
+<p>膝の動きに関わる筋肉は、もも裏のハムストリングスともも前の大腿四頭筋です。筋力不足は動画から判断できません。</p>
+<p>次の練習　{{a.coach.drill}} 準備運動をして指導者と試し、痛みが出たら中止してください。</p>
+{% else %}<p>{{a.coach.note}}</p>{% endif %}
+</div>
+<form class="save" data-phase="{{r.phase}}" data-number="{{a.number}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
+<input maxlength="32" placeholder="ニックネーム（任意）" aria-label="ニックネーム">
+<button>{{a.number}}番を登録</button><output role="status"></output>
+</form>
+{% else %}<p>追跡時間が短いため、特徴の表示と登録を保留しました。</p>{% endif %}
+</div>
+{% endfor %}
+<details><summary>測定方法と処理時間</summary>体幹の傾きは中央値、変化幅は上位と下位10%ずつを除いた範囲です。10°は表示の目安で、良し悪しの判定ではありません。左右の膝も同じ方法で測り、差が15°以上なら再確認を勧めます。<br>
+<small>処理 {{r.elapsed}}秒 ／ PythonプロセスのCPU時間 {{r.cpu}}秒 ／ 終了時メモリ {{r.rss}} MiB</small></details>
+{% endif %}</div></article>{% endfor %}
+{% include 'registry.html' %}</main>
+<script>
+function pick(b,index,t){
+ const card=b.closest('article')
+ card.querySelectorAll('.run').forEach((r,j)=>r.hidden=index!==j)
+ card.querySelectorAll('.picker button').forEach(p=>p.setAttribute('aria-pressed',String(b===p)))
+ const v=card.querySelector('video')
+ if(v.hasAttribute('src')){v.pause();v.currentTime=t+.04}
+}
+function replay(b,t){
+ const v=b.closest('article').querySelector('video')
+ if(!v.hasAttribute('src'))return
+ v.currentTime=t
+ v.scrollIntoView({block:'center'})
+ v.play().catch(()=>{b.textContent='動画の再生ボタンを押してください'})
+}
+async function removeClip(b){
+ const v=b.previousElementSibling
+ try{
+ const res=await fetch(v.src,{method:'POST'})
+ if(!res.ok)throw Error()
+ v.removeAttribute('src');v.load();b.disabled=true;b.textContent='削除しました'
+ }catch{b.textContent='削除を再試行'}
+}
+</script></body></html>
