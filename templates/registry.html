@@ -14,6 +14,7 @@
      records.forEach((item,index)=>{
        const block=document.createElement('details'),title=document.createElement('summary')
        title.textContent=(item.number?item.number+'番　':'')+item.name+'　'+item.date+(item.lane?'　第'+item.lane+'レーン':'')
+       if(item.seconds)title.textContent+='　'+item.distance+'m '+item.seconds.toFixed(2)+'秒（'+item.method+'） '+item.change
        const p=document.createElement('p')
        p.style.whiteSpace='pre-line'
        p.style.overflowWrap='anywhere'
@@ -36,10 +37,20 @@
 
      try{
        const d=f.dataset
-       const item={uid:crypto.randomUUID(),name:name||'走行記録',number:d.number,date:new Date().toLocaleString('ja-JP'),
+       const distance=f.querySelector('.distance').valueAsNumber
+       const seconds=f.querySelector('.seconds').valueAsNumber
+       const method=f.querySelector('select').value
+       const records=read()
+       if((distance||seconds)&&!(distance&&seconds&&name)){
+         msg.textContent='タイムを残すときは名前・距離・秒数を入力してください';return
+       }
+       const prev=seconds&&records.find(r=>r.name===name&&r.distance===distance&&r.method===method&&r.seconds)
+       const diff=prev?Math.round((seconds-prev.seconds)*100):0
+       const change=prev?(diff===0?'前回と同じタイム':'前回より'+(Math.abs(diff)/100).toFixed(2)+'秒'+(diff<0?'短縮':'遅い')):''
+       const item={distance,seconds,method,change,uid:crypto.randomUUID(),name:name||'走行記録',number:d.number,date:new Date().toLocaleString('ja-JP'),
          text:d.phase+'　'+d.start+'秒から'+d.duration+'秒間'+String.fromCharCode(10)+f.previousElementSibling.innerText}
-       localStorage.setItem(key,JSON.stringify([item,...read()]))
-       msg.textContent=d.number+'番を登録しました'
+       localStorage.setItem(key,JSON.stringify([item,...records]))
+       msg.textContent=d.number+'番を登録しました　'+change
        f.querySelector('button').disabled=true
        draw()
      }catch{msg.textContent='登録できません。ブラウザの保存設定を確認してください。'}

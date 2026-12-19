@@ -176,6 +176,7 @@ class Run:
         self.samples = []
         self.positions = []
         self.joints = []
+        self.times = []
 
     def record(self, frame, match):
         pose,xy = match
@@ -203,42 +204,98 @@ class Run:
         n = len(self.angles)
         ready = n>=max(8,hz)
         lo,mid,hi = np.percentile(self.angles,[10,50,90])
-        return dict(number=self.number,start=round(self.start,2),duration=round(n/hz,2),
+        return dict(number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
                     coach=coaching(self.samples,condition,n,hz))
 
 
-def track_frame(runs,poses,frame,t,group):
-    matches = []
-    used = set()
-    for run in runs:
-        if run.tracker.lost:
+def observations(poses,frame):
+    # Duplicate poses can be returned by the detector for a single runner.
+    found = []
+    h,w = frame.shape[:2]
+    for pose in poses:
+        tracker = Tracker(np.mean([(pose[j].x,pose[j].y) for j in (11,12,23,24)],axis=0))
+        match = tracker.select([pose],frame)
+        if not match:
             continue
+        pos,size,_ = tracker.last
+        xy = match[1]
+        torso = [11,12,23,24]
+        duplicate = False
+        for other,(_,points) in found:
+            prev,scale,_ = other.last
+            unit = min(size,scale)
+            if np.linalg.norm(pos-prev) < .23*unit and np.median(
+                    np.linalg.norm(xy[torso]-points[torso],axis=1)) < .32*unit:
+                duplicate = True
+                break
+        if not duplicate:
+            found.append((tracker,match))
+    return sorted(found,key=lambda item:item[0].last[0][0])
+
+
+def track_frame(runs,poses,frame,t,group):
+    if not group:
+        run = runs[0]
         match = run.tracker.select(poses,frame)
         if match:
-            key = id(match[0])
-            if key in used:
-                run.tracker.lost = True
-                for other,m in matches:
-                    if m[0] is match[0]:
-                        other.tracker.lost = True
-            used.add(key)
-            matches.append((run,match))
-    if group:
-        def center(p):
-            return np.mean([(p[j].x,p[j].y) for j in (11,12,23,24)],axis=0)
-        for pose in sorted(poses,key=lambda p:center(p)[0]):
-            if id(pose) in used or len(runs)>=100:
-                continue
-            run = Run(len(runs)+1,center(pose),t)
-            match = run.tracker.select([pose],frame)
-            if match:
-                runs.append(run)
-                matches.append((run,match))
-    for run,match in matches:
-        if not run.tracker.lost:
+            run.times.append(t)
             run.record(frame,match)
+        return
+    found = observations(poses,frame)
+    costs = {}
+    for i,run in enumerate(runs):
+        tr = run.tracker
+        dt = t-run.times[-1]
+        if dt>.65:
+            tr.lost = True
+            continue
+        prev,size,velocity = tr.last
+        predicted = prev+velocity*min(dt,.35)
+        for j,(obs,_) in enumerate(found):
+            pos,scale,_ = obs.last
+            dist = np.linalg.norm(pos-predicted)/size
+            ratio = scale/size
+            color = np.linalg.norm(obs.color-tr.color)
+            if not .57<ratio<1.75 or dist>min(1.6,.68+2.5*dt):
+                continue
+            if color>125 or (color>85 and (dt>.15 or dist>.38)):
+                continue
+            costs[i,j] = dist+.35*abs(math.log(ratio))+color/210+.6*dt
+    used,assigned,uncertain = set(),set(),set()
+    # Associate each observation at most once. Pause ambiguous tracks at crossings.
+    for (i,j),score in sorted(costs.items(),key=lambda item:item[1]):
+        if i in assigned or j in used:
+            continue
+        rivals = [(u,v) for (u,v),cost in costs.items()
+                  if u not in assigned and v not in used and (u==i or v==j)
+                  and (u,v)!=(i,j) and cost<=score+.13]
+        if rivals:
+            assigned.update([i]+[u for u,v in rivals])
+            uncertain.update([j]+[v for u,v in rivals])
+            used.update(uncertain)
+            continue
+        run = runs[i]
+        tr = run.tracker
+        obs,match = found[j]
+        pos,scale,_ = obs.last
+        prev,size,velocity = tr.last
+        dt = max(.001,t-run.times[-1])
+        tr.last = pos,.7*scale+.3*size,.55*(pos-prev)/dt+.45*velocity
+        tr.color = .8*tr.color+.2*obs.color
+        run.times.append(t)
+        run.record(frame,match)
+        used.add(j)
+        assigned.add(i)
+    for j,(obs,match) in enumerate(found):
+        if j in used or len(runs)>=100:
+            continue
+        run = Run(len(runs)+1,obs.point,t)
+        run.tracker = obs
+        run.times.append(t)
+        run.record(frame,match)
+        runs.append(run)
 
 
 def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
@@ -309,7 +366,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
             e['color'] = palette[len(tracks)%len(palette)]
             e['location'] = round(100*run.positions[0][0]/shape[0])
             color = tuple(bytes.fromhex(e['color'][1:])[::-1])
-            tracks.append((round(run.start*hz),run.joints,color))
+            tracks.append(({round(t*hz):xy for t,xy in zip(run.times,run.joints)},color))
         cap.release()
         cap = cv2.VideoCapture(path)
         cap.set(cv2.CAP_PROP_POS_MSEC,start*1000)
@@ -324,9 +381,9 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
             if not ok:
                 raise RuntimeError()
             frame = cv2.resize(img,shape)
-            for number,(offset,joints,color) in enumerate(tracks,1):
-                idx=k//step-offset
-                if not 0<=idx<len(joints):
+            for number,(joints,color) in enumerate(tracks,1):
+                idx=k//step
+                if idx not in joints:
                     continue
                 points = joints[idx]
                 for u,v in POSE_CONNECTIONS:
