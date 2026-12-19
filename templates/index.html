@@ -1,23 +1,43 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <title>ランニングフォーム解析アプリ</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ランニングフォーム解析｜走り方を動画でチェック</title>
+    <meta name="description" content="走っている動画をアップロードするだけ。AIでランニングフォームを解析し、骨格の動きや前傾角度などを確認できる無料のWebアプリです。スマホ・パソコン対応。">
+    <meta name="keywords" content="ランニングフォーム解析,走り方分析,ランニング,陸上競技,フォームチェック,動画解析">
+    <meta name="robots" content="index,follow">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="ランニングフォーム解析">
+    <meta property="og:description" content="走っている動画からフォームをチェック。スマホ・パソコンで使えるランニング解析アプリ。">
+    <meta property="og:url" content="https://running-form-analysis-1.onrender.com/">
+    <meta name="theme-color" content="#1769aa">
     <style>
-        body { font-family: Arial, sans-serif; max-width: 600px; margin: 40px auto; padding: 20px; background: #f5f7fa; }
-        .card { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
-        button { width: 100%; padding: 12px; background: #3498db; color: white; border: none; border-radius: 4px; font-size: 16px; cursor: pointer; }
+        * { box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; max-width: 680px; margin: 0 auto; padding: 24px 16px; background: #f5f7fa; color: #243247; }
+        .card { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); }
+        h1 { font-size: clamp(24px, 5vw, 32px); margin-top: 0; }
+        p { line-height: 1.7; }
+        label { display: block; font-weight: bold; margin: 18px 0 8px; }
+        input[type="number"], input[type="file"] { display: block; width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; font-size: 16px; }
+        button { width: 100%; padding: 14px; margin-top: 22px; background: #1769aa; color: white; border: none; border-radius: 8px; font-size: 17px; font-weight: bold; cursor: pointer; }
+        button:hover { background: #12558b; }
+        .note { color: #526174; font-size: 14px; }
+        @media (max-width: 480px) { body { padding: 12px; } .card { padding: 20px 16px; } }
     </style>
 </head>
 <body>
-    <div class="card">
-        <h1>🏃‍♂️ 走り方分析アプリ</h1>
-        <p>動画をアップロードして解析を開始します</p>
+    <main class="card">
+        <h1>🏃‍♂️ ランニングフォーム解析</h1>
+        <p>走っている動画をアップロードして、フォームをチェックしましょう。</p>
         <form action="/analyze" method="POST" enctype="multipart/form-data">
-            <input type="number" name="height_cm" value="165" style="width:95%; padding:10px; margin-bottom:20px;">
-            <input type="file" name="videos" accept="video/*" multiple required style="margin-bottom:20px;">
+            <label for="height_cm">身長（cm）</label>
+            <input id="height_cm" type="number" name="height_cm" value="165" min="1" max="250" inputmode="numeric">
+            <label for="videos">解析する動画</label>
+            <input id="videos" type="file" name="videos" accept="video/*" multiple required>
+            <p class="note">スマートフォン・パソコンから動画を選べます。動画の長さや画質によって解析に時間がかかる場合があります。</p>
             <button type="submit">解析を開始する</button>
         </form>
-    </div>
+    </main>
 </body>
 </html>
