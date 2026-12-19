@@ -146,6 +146,45 @@ class Tests(unittest.TestCase):
             self.assertEqual(video.get(cv2.CAP_PROP_FRAME_COUNT),45)
             video.release()
 
+    def test_directional_steps(self):
+        from analysis import directional_steps
+        feet,positions=[],[]
+        for i in range(70):
+            t=i/20
+            left=(i//6)%2==0
+            feet.append((t,0,100 if left else 70,0,70 if left else 100,.02,50,.2))
+            positions.append((t,i*5,.02,0,0))
+        result=directional_steps(feet,positions,20)
+        self.assertAlmostEqual(result["left_to_right"],.6)
+        self.assertAlmostEqual(result["right_to_left"],.6)
+        self.assertEqual(directional_steps(feet,[(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(positions)],20),{})
+
+    def test_synced_account(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            app.config["SYNC_TEST_DATABASE"]=str(Path(folder)/"sync.sqlite3")
+            try:
+                a,b,c=app.test_client(),app.test_client(),app.test_client()
+                registration=a.post("/account/register",json={"nickname":"Runner"})
+                self.assertEqual(registration.status_code,200)
+                code=registration.json["code"]
+                self.assertEqual(b.post("/account/login",json={"code":code}).status_code,200)
+                record={"stride":1.2,"left":1.1,"right":1.3,"distance":100,"seconds":13.5,
+                        "method":"手動計測","posture":"前傾が見られます"}
+                self.assertEqual(a.post("/account/runs",json=record).status_code,200)
+                self.assertEqual(b.get("/account/runs").json["records"][0]["stride"],1.2)
+                self.assertEqual(c.get("/account/runs").status_code,401)
+                c.post("/account/register",json={"nickname":"Other"})
+                self.assertEqual(c.get("/account/runs").json["records"],[])
+                uid=b.get("/account/runs").json["records"][0]["uid"]
+                c.delete("/account/runs/"+uid)
+                self.assertEqual(len(a.get("/account/runs").json["records"]),1)
+                b.delete("/account/profile")
+                self.assertEqual(a.get("/account/runs").status_code,401)
+            finally:
+                app.config.pop("SYNC_TEST_DATABASE",None)
+
     def test_opinions(self):
         c=app.test_client()
         valid=dict(page="結果",rating="良かった",topic="分析が役立った")
