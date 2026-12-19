@@ -109,6 +109,15 @@ class Tests(unittest.TestCase):
         self.assertIn("/guide",c.get("/sitemap.xml").get_data(as_text=True))
         self.assertEqual(c.get("/guide").status_code,200)
 
+    def test_indexnow_proof(self):
+        from app import INDEXNOW_KEY
+        client = app.test_client()
+        response = client.get(f"/{INDEXNOW_KEY}.txt")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "text/plain")
+        self.assertEqual(response.get_data(as_text=True), INDEXNOW_KEY)
+        self.assertEqual(client.get("/unrelated.txt").status_code, 404)
+
     def test_request(self):
         c=app.test_client()
         self.assertEqual(c.post("/analyze").status_code,400)
