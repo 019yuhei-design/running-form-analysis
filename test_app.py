@@ -150,7 +150,7 @@ class Tests(unittest.TestCase):
             video.release()
 
     def test_directional_steps(self):
-        from analysis import directional_steps
+        from analysis import directional_steps, instant_foot_width, stride_reason
         feet,positions=[],[]
         for i in range(70):
             t=i/20
@@ -161,6 +161,11 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(result["left_to_right"],.6)
         self.assertAlmostEqual(result["right_to_left"],.6)
         self.assertEqual(directional_steps(feet,[(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(positions)],20),{})
+        self.assertEqual(directional_steps(feet[:16],positions[:16],20,min_intervals=1),{"right_to_left":.6})
+        self.assertEqual(instant_foot_width([None,(2.0,-.3,.7,.5,.7,1,.4,.2)]),
+                         {"left_to_right":{"value":.8,"time":2.0}})
+        self.assertEqual(instant_foot_width([None]),{})
+        self.assertIn("両足",stride_reason([],[],15,True,{}))
 
     def test_synced_account(self):
         import tempfile
