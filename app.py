@@ -2,7 +2,7 @@
 import subprocess
 import uuid
 
-from flask import Flask, request, render_template, url_for
+from flask import Flask, request, render_template, url_for, Response
 import analysis
 
 
@@ -38,6 +38,34 @@ app.config["MAX_CONTENT_LENGTH"] = 500 * 1024 * 1024
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+# =====================================
+# Googleなどの検索エンジン向け設定
+# =====================================
+
+@app.route("/robots.txt")
+def robots_txt():
+    content = """User-agent: *
+Allow: /
+Disallow: /analyze
+Sitemap: https://running-form-analysis-1.onrender.com/sitemap.xml
+"""
+    return Response(content, mimetype="text/plain")
+
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    content = """<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://running-form-analysis-1.onrender.com/</loc>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
+"""
+    return Response(content, mimetype="application/xml")
 
 
 # =====================================
