@@ -34,7 +34,7 @@ button{background:#00765e;color:white;cursor:pointer}button:disabled{background:
 .save{display:flex;flex-wrap:wrap;gap:8px}.save input{flex:1;min-width:130px}
 summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 .metrics{background:#eff5fa;padding:12px;border-radius:10px}
-*{box-sizing:border-box}body{background:#0a192b;color:#e4f0f8}.result-card{background:#fff;color:#18334b;border-radius:18px}.container>h1{color:#eff8fc}.container>a{color:#8af1d6}.report-head{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}.report-head span{font:800 12px Arial;letter-spacing:1.6px;color:#00765e}.metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}.metric-tile{background:#ecf3f6;padding:14px;border-radius:14px;display:flex;flex-direction:column}.metric-tile.primary{grid-column:1/-1;background:#102c43;color:#e8f5fd}.metric-tile strong{font-size:clamp(28px,6vw,38px);line-height:1.4;letter-spacing:-1px}.metric-tile.posture strong{font-size:19px;line-height:1.5;margin:6px 0}.metric-tile.primary strong{font-size:46px;color:#5ceac6}.metric-tile em{font:normal 17px system-ui}.metric-tile span{font-size:12px;opacity:.85}.tip{padding:13px 15px;border-radius:12px;margin:12px 0}.tip p{margin:5px 0}.tip.good{background:#e5f6ef;color:#13563b}.tip.next{background:#fff3d9;color:#624317}.tip button{font-size:13px;min-height:36px;padding:5px 10px;background:white;color:inherit;border:1px solid currentColor}.features small{font-size:12px}.step-demo{display:flex;align-items:center;gap:8px;padding:16px 8px;color:#16354a}.step-foot{background:#d1ece6;border-radius:50% 50% 38% 38%;padding:5px 11px;text-align:center;font-weight:900;font-size:18px}.step-foot.right{background:#dceafa}.step-line{flex:1;text-align:center;border-bottom:2px solid #00765e;padding:0 4px 6px;font-weight:800;font-size:13px;color:#d4f9ed}.opposite{margin:12px 0 0;padding-top:10px;border-top:1px solid #44617a;font-size:15px;display:flex;justify-content:space-between;gap:8px}.opposite b{color:#5ceac6;font-size:20px}.metric-tile.primary strong{font-size:clamp(27px,8vw,45px)}.directional{display:grid;grid-template-columns:1fr 1fr;gap:8px}.directional div{background:#edf3f8;padding:10px;border-radius:8px;font-size:13px}.directional strong{display:block;font-size:17px}
+*{box-sizing:border-box}body{background:#0a192b;color:#e4f0f8}.result-card{background:#fff;color:#18334b;border-radius:18px}.container>h1{color:#eff8fc}.container>a{color:#8af1d6}.report-head{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}.report-head span{font:800 12px Arial;letter-spacing:1.6px;color:#00765e}.metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}.metric-tile{background:#ecf3f6;padding:14px;border-radius:14px;display:flex;flex-direction:column}.metric-tile.primary{grid-column:1/-1;background:#102c43;color:#e8f5fd}.metric-tile strong{font-size:clamp(28px,6vw,38px);line-height:1.4;letter-spacing:-1px}.metric-tile.posture strong{font-size:19px;line-height:1.5;margin:6px 0}.metric-tile.primary strong{font-size:46px;color:#5ceac6}.metric-tile em{font:normal 17px system-ui}.metric-tile span{font-size:12px;opacity:.85}.tip{padding:13px 15px;border-radius:12px;margin:12px 0}.tip p{margin:5px 0}.tip.good{background:#e5f6ef;color:#13563b}.tip.next{background:#fff3d9;color:#624317}.tip button{font-size:13px;min-height:36px;padding:5px 10px;background:white;color:inherit;border:1px solid currentColor}.features small{font-size:12px}.training{margin:20px 0}.training h3{font-size:21px}.training-note{font-size:13px;color:#526c7c}.training-card{border:1px solid #cbdce5;border-radius:12px;padding:13px;margin:10px 0}.training-card h4{margin:0 0 6px;font-size:18px;color:#006550}.training-card p{margin:7px 0;font-size:14px}.training-card .observation{color:#4e6575}.training-card strong{display:block;margin:8px 0}.training-card .amount{background:#e5f5ed;color:#1a5c41;padding:9px;border-radius:8px;font-weight:700}.training-card .muscles{font-size:12px;color:#436071}.step-demo{display:flex;align-items:center;gap:8px;padding:16px 8px;color:#16354a}.step-foot{background:#d1ece6;border-radius:50% 50% 38% 38%;padding:5px 11px;text-align:center;font-weight:900;font-size:18px}.step-foot.right{background:#dceafa}.step-line{flex:1;text-align:center;border-bottom:2px solid #00765e;padding:0 4px 6px;font-weight:800;font-size:13px;color:#d4f9ed}.opposite{margin:12px 0 0;padding-top:10px;border-top:1px solid #44617a;font-size:15px;display:flex;justify-content:space-between;gap:8px}.opposite b{color:#5ceac6;font-size:20px}.metric-tile.primary strong{font-size:clamp(27px,8vw,45px)}.directional{display:grid;grid-template-columns:1fr 1fr;gap:8px}.directional div{background:#edf3f8;padding:10px;border-radius:8px;font-size:13px}.directional strong{display:block;font-size:17px}
 
 </style>
 {% for r in results %}
@@ -68,13 +68,15 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% set primary_step=left or right %}
 {% set primary_instant=li or ri or either if not primary_step else none %}
 {% set use_right=not left and (right or (not li and ri)) %}
+<div style="font-size:13px;font-weight:800;color:#fddc99;margin-bottom:8px">AI参考値・実測ではありません</div>
 <small>{% if primary_step %}ストライド（{{'右足の着地 → 次の左足の着地' if use_right else '左足の着地 → 次の右足の着地'}}）{% elif primary_instant %}{{'右足が前の瞬間の開き幅' if li else '左足が前の瞬間の開き幅' if ri else '両足の水平距離'}}（参考）{% else %}ストライド{% endif %}</small>
 <strong>{% if primary_step %}約 {{'%.1f'|format(primary_step)}}<em> m</em>{% elif primary_instant %}約 {{'%.1f'|format(primary_instant.value)}}<em> m</em>{% else %}測定できず{% endif %}</strong>
 <div class="step-demo"><div class="step-foot">{{'右足' if use_right else '左足'}}</div><div class="step-line"><span>← {{'着地間の距離' if primary_step else 'その瞬間の足幅'}} →</span></div><div class="step-foot right">{{'左足' if use_right else '右足'}}</div></div>
-<span>{% if primary_step %}{{a.direction_method.right_to_left if use_right else a.direction_method.left_to_right}}によるAI推定{% elif primary_instant %}{{primary_instant.time}}秒の1コマから算出。着地間の距離とは異なる参考値です。{% else %}{{a.stride_reason}}{% endif %}</span>
+<span>{% if primary_step %}{{a.direction_method.right_to_left if use_right else a.direction_method.left_to_right}}によるAI推定（誤差あり）{% elif primary_instant %}{{primary_instant.time}}秒の1コマから算出。着地間の距離とは異なる参考値です。{% else %}{{a.stride_reason}}{% endif %}</span>
 {% if not primary_step and primary_instant %}<button type="button" onclick="replay(this,{{primary_instant.time}})">この瞬間を見る</button>{% endif %}
 <div class="opposite"><span>左足の着地 → 右足の着地</span><b>{{'約 %.1f m'|format(left) if left else '未検出'}}</b></div>
 <div class="opposite"><span>右足の着地 → 左足の着地</span><b>{{'約 %.1f m'|format(right) if right else '未検出'}}</b></div>
+{% if a.stride_uncertain %}<p style="background:#593e29;color:#fff0cb;padding:10px;border-radius:7px;font-size:13px">左右の参考値の差が大きいため、今回のストライドは信頼性が低いです。走り方の判断に使わず、実測で確かめてください。</p>{% endif %}
 {% if not left and li and primary_instant != li %}<small>右足が前の瞬間の足幅 約{{'%.1f'|format(li.value)}}m</small>{% endif %}
 {% if not right and ri and primary_instant != ri %}<small>左足が前の瞬間の足幅 約{{'%.1f'|format(ri.value)}}m</small>{% endif %}
 </div>
@@ -84,18 +86,31 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.directional or a.instant %}<small>AIによる概算です。着地間の推定と瞬間の足の開き幅は区別して表示します。</small>{% else %}<small>{{a.stride_reason}}</small>{% endif %}
 {% if a.ready %}<div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
 <div class="tip next"><strong>↗ 次に意識すること</strong><p>{{a.tips.goal if a.tips else '全身が映るように撮影しよう。'}}</p>{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">この場面を見る</button>{% endif %}</div>
-<details><summary>おすすめ練習と測定の詳細</summary>
+<section class="training">
+<h3>速くなるための練習メニュー</h3><p class="training-note">動画で確認できた動きに応じた提案です。筋肉の強さや練習不足は映像だけでは測れません。</p>
+{% for advice in a.training %}
+<div class="training-card"><h4>{{advice.title}}</h4><p class="observation">{{advice.observation}}</p><strong>{{advice.cue}}</strong><p><b>練習名</b>　{{advice.drill}}</p><p>{{advice.how}}</p><p class="amount">{{advice.amount}}</p><p><b>できたかチェック</b>　{{advice.check}}</p><p class="muscles"><b>関係する筋肉</b>　{{advice.muscles}}</p><p><b>補助トレーニング</b>　{{advice.strength}}</p></div>
+{% endfor %}
+<small>準備運動後に指導者と無理なく行ってください。痛みが出たら中止しましょう。練習例の参考：<a href="https://worldathletics.org/personal-best/performance/jereem-richards-games-drills-develop-speed" target="_blank" rel="noopener noreferrer">World Athletics</a></small>
+</section>
+<details><summary>測定の詳しい説明</summary>
 {% if a.auto_stride %}<p>左右を合わせた平均1歩の概算は{{a.auto_stride}}mです。</p>{% endif %}
-<p>{{a.coach.drill if a.coach.drill else '小さく足踏みして左右の足音をそろえ、軽いランに移ろう。'}}</p>
+
 <p>準備運動をして指導者と無理なく試してください。痛みが出たら中止してください。</p>
 {% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
 <p>画面の垂直線に対する上体の傾きの中央値は{{a.lean}}°。傾きの変化幅は{{a.spread}}°。肩と腰を結ぶ線の傾きが、測定区間内でどのくらい変わったかを表します。撮影角度や加速でも変わります。</p>
 <p>膝の動きに関わる筋肉は、もも裏のハムストリングスともも前の大腿四頭筋です。筋力不足は動画から判断できません。</p>
 </details>{% endif %}</div>
-{% if a.ready %}<form class="save" data-phase="{{r.phase}}" data-auto-stride="{{a.auto_stride or ''}}" data-number="{{a.number}}" data-posture="{{a.posture.label}}" data-lean="{{a.lean}}" data-left="{{a.directional.left_to_right or ''}}" data-right="{{a.directional.right_to_left or ''}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
+{% if a.ready %}<form class="save" data-phase="{{r.phase}}" data-auto-stride="{{a.auto_stride or ''}}" data-number="{{a.number}}" data-posture="{{a.posture.label}}" data-lean="{{a.lean}}" data-left="{{a.directional.left_to_right or ''}}" data-right="{{a.directional.right_to_left or ''}}" data-stride-uncertain="{{'true' if a.stride_uncertain else 'false'}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
 <input maxlength="32" placeholder="ニックネーム（任意）" aria-label="ニックネーム">
 <details class="stride" style="width:100%;background:#eff5fa;padding:10px;border-radius:12px">
-<summary>実測値で補正する（任意）</summary>
+<summary>実測したストライドを記録する（任意）</summary>
+<p>地面の着地位置をメジャーなどで測った数値を入力すると、AI参考値と区別して保存できます。</p>
+<div style="display:flex;gap:12px;flex-wrap:wrap">
+<label style="min-width:120px;flex:1">左足→右足の実測距離（m）<input type="number" class="measured-left" min=".01" max="10" step=".01" placeholder="任意" style="width:100%"></label>
+<label style="min-width:120px;flex:1">右足→左足の実測距離（m）<input type="number" class="measured-right" min=".01" max="10" step=".01" placeholder="任意" style="width:100%"></label>
+</div><p class="measured-display" role="status"></p>
+<hr><p>区間全体の距離と歩数が分かる場合は、平均歩幅も計算できます。</p>
 {% if a.steps %}
 <p>{{a.steps.start}}〜{{a.steps.end}}秒の区間で、推定{{a.steps.count}}歩。区間の距離（m）を入力すると歩幅を推定します。</p>
 <button type="button" onclick="replay(this,{{a.steps.start}})">測定区間を確認</button>
@@ -141,6 +156,14 @@ document.querySelectorAll('.stride').forEach(box=>{
    cycle.textContent=valid?(width*2).toFixed(2)+' m':'— m'
    status.textContent=valid?(estimated?'推定歩数を使用。動画で歩数を確認すると精度が上がります。':'入力した距離と歩数から計算しました。'):'距離と歩数から計算します。'
  }
+ const ml=box.querySelector('.measured-left'),mr=box.querySelector('.measured-right'),display=box.querySelector('.measured-display')
+ function measured(){
+   const values=[]
+   if(ml.valueAsNumber>0&&ml.checkValidity())values.push('左→右 '+ml.valueAsNumber.toFixed(2)+' m')
+   if(mr.valueAsNumber>0&&mr.checkValidity())values.push('右→左 '+mr.valueAsNumber.toFixed(2)+' m')
+   display.textContent=values.length?'実測入力：'+values.join(' ／ '):''
+ }
+ ml.addEventListener('input',measured);mr.addEventListener('input',measured)
  distance.addEventListener('input',update)
  steps.addEventListener('input',update)
 })

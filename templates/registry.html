@@ -74,7 +74,7 @@
      items=items.filter(r=>(r.name||'走行記録')===people.value)
    }
    const chart=get('progress-chart'),chosen=selector.value
-   const options=[['stride','平均歩幅（m）'],['left','左→右（m）'],['right','右→左（m）']]
+   const options=[['stride-measured','平均歩幅・実測計算（m）'],['stride','平均歩幅・AI参考（m）'],['left-measured','左→右・実測（m）'],['right-measured','右→左・実測（m）'],['left','左→右・AI参考（m）'],['right','右→左・AI参考（m）']]
    for(const r of items){
      if(r.seconds&&r.distance&&r.method){
        const v='time|'+r.distance+'|'+r.method
@@ -83,11 +83,22 @@
    }
    selector.replaceChildren();options.forEach(([v,label])=>selector.add(new Option(label,v)))
    if(options.some(o=>o[0]===chosen))selector.value=chosen
+   else if(!items.some(r=>r.stride&&!r.strideEstimated)&&items.some(r=>r.stride&&r.strideEstimated))selector.value='stride'
    const choice=selector.value,isTime=choice.startsWith('time|')
-   const series=[...items].reverse().filter(r=>isTime?(choice==='time|'+r.distance+'|'+r.method&&r.seconds):(Number.isFinite(r[choice])&&r[choice]>0)).slice(-20)
+   const metric=choice.replace('-measured','')
+   const series=[...items].reverse().filter(r=>{
+     if(isTime)return choice==='time|'+r.distance+'|'+r.method&&r.seconds
+     if(!Number.isFinite(r[metric])||r[metric]<=0)return false
+     if(metric==='stride')return choice.endsWith('-measured')?!r.strideEstimated:!!r.strideEstimated&&!r.strideUncertain
+     if(metric==='left'||metric==='right'){
+       const measured=Boolean(r[metric+'Measured'])
+       return choice.endsWith('-measured')?measured:!measured&&!r.strideUncertain
+     }
+     return true
+   }).slice(-20)
    chart.replaceChildren()
    if(!series.length){chart.append(el('p','記録を保存するとグラフが表示されます。'));return}
-   const values=series.map(r=>isTime?r.seconds:r[choice])
+   const values=series.map(r=>isTime?r.seconds:r[metric])
    const lo=Math.min(...values),hi=Math.max(...values),range=Math.max(.1,hi-lo),bottom=lo-range*.15,top=hi+range*.15
    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
    svg.setAttribute('viewBox','0 0 600 175');svg.style.width='100%';svg.setAttribute('role','img');svg.setAttribute('aria-label','記録の推移')
@@ -110,7 +121,7 @@
        const title=el('summary',(item.number?item.number+'番　':'')+(item.name||account||'走行記録')+'　'+date)
        if(item.seconds)title.textContent+='　'+item.distance+'m '+item.seconds.toFixed(2)+'秒 '+(item.change||'')
        if(item.stride)title.textContent+='　平均歩幅 '+item.stride.toFixed(2)+'m'+(item.strideEstimated?'（推定）':'')
-       const p=el('p',item.text||[item.posture,item.left?'左→右 '+item.left+'m':'',item.right?'右→左 '+item.right+'m':''].filter(Boolean).join(' / '))
+       const p=el('p',item.text||[item.posture,item.left?'左→右 '+item.left+'m'+(item.leftMeasured?'（実測入力）':'（AI参考）'):'',item.right?'右→左 '+item.right+'m'+(item.rightMeasured?'（実測入力）':'（AI参考）'):''].filter(Boolean).join(' / '))
        p.style.whiteSpace='pre-line';p.style.overflowWrap='anywhere'
        const del=el('button','この記録を削除');del.onclick=async()=>{
          if(!confirm('この記録を削除しますか？'))return
@@ -134,8 +145,11 @@
        if((sd||sn)&&!(sd>0&&sn>0))throw Error('歩幅を補正するには距離と歩数を入力してください。')
        if((distance||seconds)&&!(distance&&seconds&&(name||account)))throw Error('タイムを残すには名前・距離・秒数を入力してください。')
        const stride=sd>0&&sn>0?sd/sn:(Number(d.autoStride)||null)
+       const ml=f.querySelector('.measured-left').valueAsNumber,mr=f.querySelector('.measured-right').valueAsNumber
+       const leftMeasured=Boolean(ml>0),rightMeasured=Boolean(mr>0)
        const record={distance,seconds,method,stride,strideEstimated,phase:d.phase,posture:d.posture,
-         lean:Number(d.lean)||0,left:Number(d.left)||null,right:Number(d.right)||null}
+         leftMeasured,rightMeasured,strideUncertain:d.strideUncertain==='true',
+         lean:Number(d.lean)||0,left:leftMeasured?ml:(Number(d.left)||null),right:rightMeasured?mr:(Number(d.right)||null)}
        if(account){await api('runs','POST',record);await refresh()}
        else{
          const items=read(),prev=seconds&&items.find(r=>r.name===name&&r.distance===distance&&r.method===method&&r.seconds)

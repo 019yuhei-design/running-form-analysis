@@ -93,6 +93,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(posture_feedback([(0,.2)]*20,True,"side")["label"],"上体はほぼ直立")
         self.assertEqual(posture_feedback([(12,.2)]*20,False,"")["label"],"判定保留")
 
+    def test_technique_advice(self):
+        from analysis import technique_advice
+        result=technique_advice([],[],15,"",{"message":"判定保留"})
+        self.assertEqual([r["title"] for r in result],["接地","脚の切り替え","上体と腕振り"])
+        self.assertIn("一般的",result[0]["observation"])
+        self.assertTrue(all(r["amount"] and r["muscles"] and r["check"] for r in result))
+
     def test_stance_stride(self):
         from analysis import stance_stride, approximate_directional_steps
         samples = []
@@ -150,7 +157,7 @@ class Tests(unittest.TestCase):
             video.release()
 
     def test_directional_steps(self):
-        from analysis import directional_steps, instant_foot_width, stride_reason
+        from analysis import directional_steps, instant_foot_width, stride_reason, integrated_contact_distances, directional_disagreement
         feet,positions=[],[]
         for i in range(70):
             t=i/20
@@ -166,6 +173,9 @@ class Tests(unittest.TestCase):
                          {"left_to_right":{"value":.8,"time":2.0}})
         self.assertEqual(instant_foot_width([None]),{})
         self.assertIn("両足",stride_reason([],[],15,True,{}))
+        self.assertEqual(integrated_contact_distances(feet,positions,20),{"left_to_right":.6,"right_to_left":.6})
+        self.assertTrue(directional_disagreement({"left_to_right":1.2,"right_to_left":.6}))
+        self.assertFalse(directional_disagreement({"left_to_right":1.1,"right_to_left":1.2}))
 
     def test_synced_account(self):
         import tempfile
@@ -178,10 +188,12 @@ class Tests(unittest.TestCase):
                 self.assertEqual(registration.status_code,200)
                 code=registration.json["code"]
                 self.assertEqual(b.post("/account/login",json={"code":code}).status_code,200)
-                record={"stride":1.2,"left":1.1,"right":1.3,"distance":100,"seconds":13.5,
+                record={"stride":1.2,"left":1.1,"right":1.3,"leftMeasured":True,"strideUncertain":True,"distance":100,"seconds":13.5,
                         "method":"手動計測","posture":"前傾が見られます"}
                 self.assertEqual(a.post("/account/runs",json=record).status_code,200)
                 self.assertEqual(b.get("/account/runs").json["records"][0]["stride"],1.2)
+                self.assertTrue(b.get("/account/runs").json["records"][0]["leftMeasured"])
+                self.assertTrue(b.get("/account/runs").json["records"][0]["strideUncertain"])
                 self.assertEqual(c.get("/account/runs").status_code,401)
                 c.post("/account/register",json={"nickname":"Other"})
                 self.assertEqual(c.get("/account/runs").json["records"],[])

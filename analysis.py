@@ -266,8 +266,13 @@ class Run:
         if stride is None and side_view:
             stride = stance_stride(self.foot_samples,hz)
             method = "接地中の脚の動き"
-        directional = directional_steps(self.foot_samples,self.metric_positions,hz) if side_view else {}
-        direction_method = {key:"着地位置の移動" for key in directional}
+        directional = integrated_contact_distances(self.foot_samples,self.metric_positions,hz) if side_view else {}
+        direction_method = {key:"接地間の移動距離（AI推定）" for key in directional}
+        if side_view:
+            for key,value in directional_steps(self.foot_samples,self.metric_positions,hz).items():
+                if key not in directional:
+                    directional[key]=value
+                    direction_method[key]="着地位置の移動"
         if side_view and len(directional)<2:
             for key,value in approximate_directional_steps(self.foot_samples,hz).items():
                 if key not in directional:
@@ -289,12 +294,86 @@ class Run:
             gap,t=min(self.instant_gaps,key=lambda item:abs(item[0]-target))
             instant["either"]=dict(value=round(float(gap),1),time=round(float(t),2))
         reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
+        stride_uncertain = directional_disagreement(directional)
         posture = posture_feedback(self.forward_samples, side_view, condition)
-        return dict(auto_stride=stride,directional=directional,instant=instant,direction_method=direction_method,stride_reason=reason,stride_method=method,posture=posture,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
+        training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture)
+        return dict(auto_stride=stride,directional=directional,instant=instant,direction_method=direction_method,stride_reason=reason,stride_uncertain=stride_uncertain,stride_method=method,posture=posture,training=training,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
                     coach=coach)
+
+
+def technique_advice(feet,world_feet,hz,condition,posture):
+    """Use visible motion for cues; provide a general drill when observations are insufficient."""
+    samples=[f for f in feet if f is not None]
+    if len(samples)<hz*1.3:
+        samples=[f for f in world_feet if f is not None]
+    events=[]
+    if len(samples)>=max(15,hz*1.3):
+        arr=np.asarray(samples,float)
+        facing=arr[:,7]
+        reliable=abs(facing)>.075
+        sign=np.sign(np.median(facing[reliable])) if reliable.any() else 0
+        if reliable.sum()>=.4*len(arr) and np.mean(facing[reliable]*sign>0)>=.75:
+            previous=None
+            for a,b,c in zip(arr,arr[1:],arr[2:]):
+                if c[0]-a[0]>3.2/hz:
+                    previous=None
+                    continue
+                h=(b[2]-b[4])/b[6]
+                next_h=(c[2]-c[4])/c[6]
+                if min(abs(h),abs(next_h))<.04 or h*next_h<=0:
+                    continue
+                side=0 if h>0 else 1
+                col=1+2*side
+                if -sign*(c[col]*c[5]-b[col]*b[5])<=0:
+                    continue
+                if previous is not None and previous!=side:
+                    events.append((b[0],side,b[col]*sign/b[6]))
+                previous=side
+    contacts=[v for t,side,v in events]
+    intervals=[b[0]-a[0] for a,b in zip(events,events[1:]) if a[1]!=b[1] and .13<=b[0]-a[0]<=.65]
+    if len(contacts)>=4 and np.mean(np.asarray(contacts)>.35)>=.6:
+        contact_note="接地候補の多くで足首が腰より前に見えます。足を前へ伸ばしすぎていないか確認しましょう。"
+        contact_cue="脚を遠くへ伸ばそうとせず、足を腰の近くに戻す意識。"
+    elif len(contacts)>=4:
+        contact_note="接地候補を読み取れました。足首の位置だけではブレーキの強さは判定できません。"
+        contact_cue="足音をそろえながら、地面に触れた足を自然に次の一歩へつなげよう。"
+    else:
+        contact_note="接地の判定に必要な映像が不足しています。ここでは一般的な練習を提案します。"
+        contact_cue="足を遠くへ出そうとせず、自分の腰の近くで軽くリズムを作ろう。"
+    if len(intervals)>=4:
+        rhythm_note=f"脚の切り替え間隔は約{np.median(intervals):.2f}秒（映像上の接地候補）。"
+        if np.std(intervals)/np.mean(intervals)>.25 and condition!="accel":
+            rhythm_note+="間隔にばらつきがあります。同じ速さの区間でリズムを確認しましょう。"
+    else:
+        rhythm_note="連続した脚の切り替えを十分に確認できませんでした。"
+    return [
+        dict(title="接地",observation=contact_note,cue=contact_cue,
+             muscles="ふくらはぎ・お尻・もも前",
+             drill="小さな足踏み → アンクリング",
+             how="その場で小さく足踏み。慣れたら足首を自然に使って短い歩幅で前進します。",
+             amount="目安：10m × 2本。歩いて戻り、余裕がある速さで。",
+             strength="壁に手を添え、両足でゆっくりかかとを上げ下げ（8回程度）。",
+             check="足音が左右で大きく違わないか。無理にかかとを上げ続けない。"),
+        dict(title="脚の切り替え",observation=rhythm_note,
+             cue="膝を前に運び、足を腰の下へ戻すリズムと反対側の腕を合わせよう。",
+             muscles="股関節を曲げる筋肉（腸腰筋など）・もも裏・お尻",
+             drill="Aマーチ → 軽いスキップ",
+             how="右膝と左腕、左膝と右腕を交互に前へ。リズムが整ったら小さなスキップに移ります。",
+             amount="目安：Aマーチ10m、軽いスキップ10mを2回。疲れたら休憩。",
+             strength="仰向けで膝を曲げ、腰をゆっくり上げ下げするヒップリフト（8回程度）。",
+             check="動きを急がず、左右同じように腕と脚が切り替わるか。"),
+        dict(title="上体と腕振り",observation=posture["message"],
+             cue="肩の力を抜き、肘を後ろへ引く動きと脚のリズムを合わせよう。",
+             muscles="体幹・お尻・肩周り",
+             drill="腕振り → ゆっくり加速",
+             how="その場で肘を軽く曲げ、肩をリラックスして腕を前後に振ります。そのまま歩きから軽いランへ。",
+             amount="目安：腕振り10秒 × 2回、その後10m程度の軽い加速。",
+             strength="四つんばいで反対の腕と脚をゆっくり伸ばして戻す（左右5回程度）。",
+             check="肩がすくまないか。体を無理に前へ倒さない。")
+    ]
 
 
 def posture_feedback(samples, side_view, condition):
@@ -514,6 +593,73 @@ def stride_reason(foot_samples,world_samples,hz,side_view,directional):
     if not side_view:
         return "撮影方向や脚の重なりで着地を識別できません。真横から撮ると測定しやすくなります。"
     return "左右の着地間隔を一定の精度で検出できません。足元が隠れない場面を選んでください。"
+
+
+def directional_disagreement(directional):
+    left=directional.get("left_to_right")
+    right=directional.get("right_to_left")
+    return bool(left and right and abs(left-right)>.35 and max(left,right)>1.45*min(left,right))
+
+
+def integrated_contact_distances(feet,positions,hz):
+    """Integrate corrected pelvis displacement and add each landing-foot offset."""
+    if hz<12:
+        return {}
+    segments=[]
+    segment=[]
+    for f,p in zip(feet,positions):
+        if f is None or p is None:
+            continue
+        if segment and (p[4]!=segment[-1][1][4] or f[0]-segment[-1][0][0]>2.2/hz):
+            segments.append(segment)
+            segment=[]
+        segment.append((f,p))
+    if segment:
+        segments.append(segment)
+    values={0:[],1:[]}
+    for segment in segments:
+        if len(segment)<5:
+            continue
+        events=[]
+        previous=None
+        for i in range(len(segment)-1):
+            f,p=segment[i]
+            nxt,_=segment[i+1]
+            heights=(f[2]-f[4])/f[6],(nxt[2]-nxt[4])/nxt[6]
+            if min(map(abs,heights))<.04 or heights[0]*heights[1]<=0:
+                continue
+            side=0 if heights[0]>0 else 1
+            if previous is not None and side!=previous:
+                events.append((i,side))
+            previous=side
+        for (a,side),(b,next_side) in zip(events,events[1:]):
+            start,end=segment[a][0],segment[b][0]
+            if side==next_side or not .13<=end[0]-start[0]<=.55:
+                continue
+            offsets=[]
+            for j in range(a,b):
+                p,q=segment[j][1],segment[j+1][1]
+                if max(p[2],q[2])>1.3*min(p[2],q[2]):
+                    break
+                offsets.append((q[1]-p[1])*(p[2]+q[2])/2)
+            if len(offsets)!=b-a:
+                continue
+            pelvis=sum(offsets)
+            if abs(pelvis)<.25 or sum(x*pelvis>0 for x in offsets)<.7*len(offsets):
+                continue
+            foot_offset=end[1+2*next_side]*end[5]-start[1+2*side]*start[5]
+            length=(pelvis+foot_offset)*np.sign(pelvis)
+            if .25<=length<=3:
+                values[side].append(length)
+    result={}
+    for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
+        lengths=values[side]
+        if len(lengths)>=2:
+            median=float(np.median(lengths))
+            stable=[v for v in lengths if abs(v-median)<=.35*median]
+            if len(stable)>=2:
+                result[key]=round(float(np.median(stable)),1)
+    return result
 
 
 def directional_steps(feet,positions,hz,min_intervals=3):

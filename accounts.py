@@ -160,6 +160,9 @@ def clean_record(data):
         "right":number(data.get("right"),.01,10),
         "lean":number(data.get("lean"),0,180),
         "strideEstimated":bool(data.get("strideEstimated")),
+        "leftMeasured":data.get("leftMeasured") is True,
+        "rightMeasured":data.get("rightMeasured") is True,
+        "strideUncertain":data.get("strideUncertain") is True,
     }
     if (metrics["distance"] is None)!=(metrics["seconds"] is None):
         return None
