@@ -103,6 +103,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <details><summary>測定方法と処理時間</summary>体幹の傾きは中央値、変化幅は上位と下位10%ずつを除いた範囲です。10°は表示の目安で、良し悪しの判定ではありません。左右の膝も同じ方法で測り、差が15°以上なら再確認を勧めます。<br>
 <small>処理 {{r.elapsed}}秒 ／ PythonプロセスのCPU時間 {{r.cpu}}秒 ／ 終了時メモリ {{r.rss}} MiB</small></details>
 {% endif %}</div></article>{% endfor %}
+{% include 'feedback.html' %}
 {% include 'registry.html' %}</main>
 <script>
 function pick(b,index,t){
