@@ -55,22 +55,34 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <h3><span class="tag">{{a.number}}番</span>　{{a.start}}秒から {{a.duration}}秒間</h3>
 <button type="button" onclick="replay(this,{{a.start}})">この人の場面を見る</button>
 {% if a.lost %}<small>途中で追跡が途切れました</small>{% endif %}
-{% if a.ready %}
+{% if a.ready or a.instant %}
 <div class="features">
 <div class="report-head"><span>RUN REPORT</span><h3>今回の走り</h3></div>
 <div class="metric-grid">
 <div class="metric-tile primary">
-<small>ストライド（左足の着地 → 次の右足の着地）</small>
-<strong>{{'約 %.1f'|format(a.directional.left_to_right) if a.directional.left_to_right else '測定保留'}}{% if a.directional.left_to_right %}<em> m</em>{% endif %}</strong>
-<div class="step-demo"><div class="step-foot">左足</div><div class="step-line"><span>← 着地間の距離 →</span></div><div class="step-foot right">右足</div></div>
-<span>{% if a.directional.left_to_right %}{{a.direction_method.left_to_right}}によるAI推定{% else %}左足から右足までの着地間隔を十分に識別できませんでした{% endif %}</span>
-<div class="opposite">右足の着地 → 次の左足の着地 <b>{{'約 %.1f m'|format(a.directional.right_to_left) if a.directional.right_to_left else '測定保留'}}</b></div>
+{% set left=a.directional.left_to_right %}
+{% set right=a.directional.right_to_left %}
+{% set li=a.instant.left_to_right %}
+{% set ri=a.instant.right_to_left %}
+{% set either=a.instant.either %}
+{% set primary_step=left or right %}
+{% set primary_instant=li or ri or either if not primary_step else none %}
+{% set use_right=not left and (right or (not li and ri)) %}
+<small>{% if primary_step %}ストライド（{{'右足の着地 → 次の左足の着地' if use_right else '左足の着地 → 次の右足の着地'}}）{% elif primary_instant %}{{'右足が前の瞬間の開き幅' if li else '左足が前の瞬間の開き幅' if ri else '両足の水平距離'}}（参考）{% else %}ストライド{% endif %}</small>
+<strong>{% if primary_step %}約 {{'%.1f'|format(primary_step)}}<em> m</em>{% elif primary_instant %}約 {{'%.1f'|format(primary_instant.value)}}<em> m</em>{% else %}測定できず{% endif %}</strong>
+<div class="step-demo"><div class="step-foot">{{'右足' if use_right else '左足'}}</div><div class="step-line"><span>← {{'着地間の距離' if primary_step else 'その瞬間の足幅'}} →</span></div><div class="step-foot right">{{'左足' if use_right else '右足'}}</div></div>
+<span>{% if primary_step %}{{a.direction_method.right_to_left if use_right else a.direction_method.left_to_right}}によるAI推定{% elif primary_instant %}{{primary_instant.time}}秒の1コマから算出。着地間の距離とは異なる参考値です。{% else %}{{a.stride_reason}}{% endif %}</span>
+{% if not primary_step and primary_instant %}<button type="button" onclick="replay(this,{{primary_instant.time}})">この瞬間を見る</button>{% endif %}
+<div class="opposite"><span>左足の着地 → 右足の着地</span><b>{{'約 %.1f m'|format(left) if left else '未検出'}}</b></div>
+<div class="opposite"><span>右足の着地 → 左足の着地</span><b>{{'約 %.1f m'|format(right) if right else '未検出'}}</b></div>
+{% if not left and li and primary_instant != li %}<small>右足が前の瞬間の足幅 約{{'%.1f'|format(li.value)}}m</small>{% endif %}
+{% if not right and ri and primary_instant != ri %}<small>左足が前の瞬間の足幅 約{{'%.1f'|format(ri.value)}}m</small>{% endif %}
 </div>
 <div class="metric-tile posture"><small>上体の前傾</small><strong>{{a.posture.label}}</strong><span>{{a.posture.message}}</span></div>
 <div class="metric-tile"><small>追跡できた時間</small><strong>{{a.duration}}<em> 秒</em></strong><span>動画内の分析区間</span></div>
 </div>
-{% if a.directional %}<small>着地間の距離はAIの概算です。正確な値は実測で確認してください。</small>{% else %}<small>足元が映る横からの動画で、着地の間隔を推定しやすくなります。</small>{% endif %}
-<div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
+{% if a.directional or a.instant %}<small>AIによる概算です。着地間の推定と瞬間の足の開き幅は区別して表示します。</small>{% else %}<small>{{a.stride_reason}}</small>{% endif %}
+{% if a.ready %}<div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
 <div class="tip next"><strong>↗ 次に意識すること</strong><p>{{a.tips.goal if a.tips else '全身が映るように撮影しよう。'}}</p>{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">この場面を見る</button>{% endif %}</div>
 <details><summary>おすすめ練習と測定の詳細</summary>
 {% if a.auto_stride %}<p>左右を合わせた平均1歩の概算は{{a.auto_stride}}mです。</p>{% endif %}
@@ -79,8 +91,8 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
 <p>画面の垂直線に対する上体の傾きの中央値は{{a.lean}}°。傾きの変化幅は{{a.spread}}°。肩と腰を結ぶ線の傾きが、測定区間内でどのくらい変わったかを表します。撮影角度や加速でも変わります。</p>
 <p>膝の動きに関わる筋肉は、もも裏のハムストリングスともも前の大腿四頭筋です。筋力不足は動画から判断できません。</p>
-</details></div>
-<form class="save" data-phase="{{r.phase}}" data-auto-stride="{{a.auto_stride or ''}}" data-number="{{a.number}}" data-posture="{{a.posture.label}}" data-lean="{{a.lean}}" data-left="{{a.directional.left_to_right or ''}}" data-right="{{a.directional.right_to_left or ''}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
+</details>{% endif %}</div>
+{% if a.ready %}<form class="save" data-phase="{{r.phase}}" data-auto-stride="{{a.auto_stride or ''}}" data-number="{{a.number}}" data-posture="{{a.posture.label}}" data-lean="{{a.lean}}" data-left="{{a.directional.left_to_right or ''}}" data-right="{{a.directional.right_to_left or ''}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
 <input maxlength="32" placeholder="ニックネーム（任意）" aria-label="ニックネーム">
 <details class="stride" style="width:100%;background:#eff5fa;padding:10px;border-radius:12px">
 <summary>実測値で補正する（任意）</summary>
@@ -107,7 +119,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <label>タイム（秒）<input type="number" min="0.01" max="86400" step="0.01" class="seconds" placeholder="秒数"></label>
 <select aria-label="計測方法"><option>手動計測</option><option>電動計時</option><option>動画計測</option></select></details>
 <button>{{a.number}}番を登録</button><output role="status"></output>
-</form>
+</form>{% else %}<p>短い区間の参考値です。走り全体の評価と登録にはもう少し長い映像が必要です。</p>{% endif %}
 {% else %}<p>追跡時間が短いため、特徴の表示と登録を保留しました。</p>{% endif %}
 </div>
 {% endfor %}

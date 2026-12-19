@@ -219,6 +219,8 @@ class Run:
         self.ankle_separation = []
         self.metric_positions = []
         self.foot_samples = []
+        self.world_foot_samples = []
+        self.instant_gaps = []
         self.forward_samples = []
 
     def record(self, frame, match):
@@ -271,8 +273,24 @@ class Run:
                 if key not in directional:
                     directional[key]=value
                     direction_method[key]="接地間隔と速度の概算"
+        if len(directional)<2:
+            for key,value in approximate_directional_steps(self.world_foot_samples,hz,min_intervals=2).items():
+                if key not in directional:
+                    directional[key]=value
+                    direction_method[key]="3D骨格の参考推定"
+        if side_view and len(directional)<2:
+            for key,value in directional_steps(self.foot_samples,self.metric_positions,hz,min_intervals=1).items():
+                if key not in directional:
+                    directional[key]=value
+                    direction_method[key]="1回以上の着地間隔の参考推定"
+        instant = instant_foot_width(self.world_foot_samples if any(self.world_foot_samples) else self.foot_samples)
+        if self.instant_gaps:
+            target=np.percentile([v for v,t in self.instant_gaps],85)
+            gap,t=min(self.instant_gaps,key=lambda item:abs(item[0]-target))
+            instant["either"]=dict(value=round(float(gap),1),time=round(float(t),2))
+        reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
         posture = posture_feedback(self.forward_samples, side_view, condition)
-        return dict(auto_stride=stride,directional=directional,direction_method=direction_method,stride_method=method,posture=posture,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
+        return dict(auto_stride=stride,directional=directional,instant=instant,direction_method=direction_method,stride_reason=reason,stride_method=method,posture=posture,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
@@ -373,7 +391,7 @@ def stance_speed(arr,direction,hz):
     return float(np.median(stable))
 
 
-def approximate_directional_steps(feet,hz):
+def approximate_directional_steps(feet,hz,min_intervals=3):
     # Lower-ankle transitions approximate alternating contact times.
     valid=[f for f in feet if f is not None]
     if hz<12 or len(valid)<max(18,hz*1.5):
@@ -417,18 +435,88 @@ def approximate_directional_steps(feet,hz):
     result={}
     for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
         vals=intervals[side]
-        if len(vals)<3:
+        if len(vals)<min_intervals:
             continue
         period=float(np.median(vals))
         consistent=[v for v in vals if abs(v-period)<=.3*period]
-        if len(consistent)>=3:
+        if len(consistent)>=min_intervals:
             estimate=speed*float(np.median(consistent))
             if .25<=estimate<=3.0:
                 result[key]=round(estimate,1)
     return result
 
 
-def directional_steps(feet,positions,hz):
+def world_foot_sample(t, world, pose):
+    """Project AI world landmarks into the runner's sagittal plane."""
+    if world is None or len(world)<33:
+        return None
+    if min(pose[i].visibility for i in (11,12,23,24,27,28))<.45:
+        return None
+    points=np.asarray([(p.x,p.y,p.z) for p in world],float)
+    if not np.all(np.isfinite(points)):
+        return None
+    hip=points[23:25].mean(axis=0)
+    shoulder=points[11:13].mean(axis=0)
+    torso=float(np.linalg.norm(shoulder-hip))
+    if not .2<=torso<=.75:
+        return None
+    lateral=(points[24]-points[23])[[0,2]]
+    norm=np.linalg.norm(lateral)
+    if norm<.08:
+        return None
+    axis=np.array([-lateral[1],lateral[0]])/norm
+    toes=[]
+    for heel,toe in [(29,31),(30,32)]:
+        if min(pose[j].visibility for j in (heel,toe))>=.4:
+            toes.append(float((points[toe]-points[heel])[[0,2]]@axis))
+    if not toes or abs(np.median(toes))<.025:
+        return None
+    if len(toes)==2 and toes[0]*toes[1]<0:
+        return None
+    axis*=np.sign(np.median(toes))
+    rel=points[[27,28]]-hip
+    left,right=rel[:,[0,2]]@axis
+    # Coordinates are already estimated metres, so the pixel conversion is 1.
+    return (t,float(left),float(rel[0,1]),float(right),float(rel[1,1]),1.0,torso,.2)
+
+
+def instant_foot_width(samples):
+    """Report the visible fore-aft gap of two feet, not displacement between landings."""
+    groups={"left_to_right":[],"right_to_left":[]}
+    for sample in samples:
+        if sample is None:
+            continue
+        t,lx,ly,rx,ry,scale,torso,forward = sample
+        if abs(forward)<.075:
+            continue
+        gap=(rx-lx)*scale*np.sign(forward)
+        if .08<=abs(gap)<=2.2:
+            key="left_to_right" if gap>0 else "right_to_left"
+            groups[key].append((abs(gap),t))
+    result={}
+    for key,values in groups.items():
+        if not values:
+            continue
+        target=np.percentile([v for v,t in values],85)
+        gap,t=min(values,key=lambda item:abs(item[0]-target))
+        result[key]=dict(value=round(float(gap),1),time=round(float(t),2))
+    return result
+
+
+def stride_reason(foot_samples,world_samples,hz,side_view,directional):
+    if len(directional)==2:
+        return ""
+    if hz<12:
+        return "動画のコマ数が少なく、着地の瞬間を追えませんでした。"
+    valid=max(sum(v is not None for v in foot_samples),sum(v is not None for v in world_samples))
+    if valid<max(18,hz*1.5):
+        return "両足が十分に見える時間が短いです。全身を大きく映して2秒以上走る場面を選んでください。"
+    if not side_view:
+        return "撮影方向や脚の重なりで着地を識別できません。真横から撮ると測定しやすくなります。"
+    return "左右の着地間隔を一定の精度で検出できません。足元が隠れない場面を選んでください。"
+
+
+def directional_steps(feet,positions,hz,min_intervals=3):
     # Candidate contacts are changes of the lower ankle, confirmed on the next frame.
     if hz<12:
         return {}
@@ -462,10 +550,10 @@ def directional_steps(feet,positions,hz):
     result={}
     for side, key in [(0,"left_to_right"),(1,"right_to_left")]:
         group=values[side]
-        if len(group)>=3:
+        if len(group)>=min_intervals:
             median=float(np.median(group))
             stable=[abs(x) for x in group if x*median>0 and abs(x-median)<=.30*abs(median)]
-            if len(stable)>=3:
+            if len(stable)>=min_intervals:
                 result[key]=round(float(np.median(stable)),1)
     return result
 
@@ -740,14 +828,21 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                 for run in runs:
                     if not run.times or run.times[-1]!=count*step/fps:
                         continue
-                    sample = foot_sample = None
-                    if run.ankle_separation[-1] is not None and len(worlds)==len(poses) and poses:
+                    sample = foot_sample = world_sample = None
+                    if len(worlds)==len(poses) and poses:
                         xy = run.joints[-1].astype(float)
                         pos = xy[[11,12,23,24]].mean(axis=0)
                         index = min(range(len(poses)),key=lambda j:np.linalg.norm(
                             pos-np.mean([(poses[j][k].x*shape[0],poses[j][k].y*shape[1]) for k in (11,12,23,24)],axis=0)))
+                        world=worlds[index]
+                        if len(world)>=33 and min(poses[index][k].visibility for k in (27,28))>=.4:
+                            a,b=world[27],world[28]
+                            gap=math.hypot(a.x-b.x,a.z-b.z)
+                            if .08<=gap<=2.2:
+                                run.instant_gaps.append((gap,run.times[-1]))
+                        world_sample=world_foot_sample(run.times[-1],world,poses[index])
                         scale = pose_metres_per_pixel(worlds[index],xy)
-                        if scale is not None:
+                        if scale is not None and run.ankle_separation[-1] is not None:
                             hip=xy[23:25].mean(axis=0)
                             rel=xy[[27,28]]-hip
                             fwd=run.forward_samples[-1][1]
@@ -758,6 +853,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                                     scale,run.ankle_separation[-1],camera_segment)
                     run.metric_positions.append(sample)
                     run.foot_samples.append(foot_sample)
+                    run.world_foot_samples.append(world_sample)
                 count += 1
 
                 if not group and runs[0].tracker.lost:
