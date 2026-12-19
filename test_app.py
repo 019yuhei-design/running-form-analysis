@@ -94,7 +94,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(posture_feedback([(12,.2)]*20,False,"")["label"],"判定保留")
 
     def test_stance_stride(self):
-        from analysis import stance_stride
+        from analysis import stance_stride, approximate_directional_steps
         samples = []
         for i in range(120):
             t=i/30
@@ -104,6 +104,9 @@ class Tests(unittest.TestCase):
             samples.append((t,x,y,-x,170-y,.01,50,.2))
         self.assertIsNotNone(stance_stride(samples,30))
         self.assertIsNone(stance_stride([(t,0,y,0,z,s,q,f) for t,x,y,v,z,s,q,f in samples],30))
+        result=approximate_directional_steps(samples,30)
+        self.assertEqual(result,{"left_to_right":1.8,"right_to_left":1.8})
+        self.assertEqual(approximate_directional_steps(samples[:10],30),{})
 
     def test_automatic_stride(self):
         from analysis import automatic_stride

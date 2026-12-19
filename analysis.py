@@ -265,8 +265,14 @@ class Run:
             stride = stance_stride(self.foot_samples,hz)
             method = "接地中の脚の動き"
         directional = directional_steps(self.foot_samples,self.metric_positions,hz) if side_view else {}
+        direction_method = {key:"着地位置の移動" for key in directional}
+        if side_view and len(directional)<2:
+            for key,value in approximate_directional_steps(self.foot_samples,hz).items():
+                if key not in directional:
+                    directional[key]=value
+                    direction_method[key]="接地間隔と速度の概算"
         posture = posture_feedback(self.forward_samples, side_view, condition)
-        return dict(auto_stride=stride,directional=directional,stride_method=method,posture=posture,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
+        return dict(auto_stride=stride,directional=directional,direction_method=direction_method,stride_method=method,posture=posture,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
@@ -336,6 +342,14 @@ def stance_stride(samples,hz):
     compatible=intervals[abs(intervals-period)<.3*period]
     if len(compatible)<4:
         return None
+    speed = stance_speed(arr,direction,hz)
+    if speed is None:
+        return None
+    step=speed*period
+    return round(step,1) if .25<=step<=3 else None
+
+
+def stance_speed(arr,direction,hz):
     speeds=[]
     for a,b in zip(arr,arr[1:]):
         dt=b[0]-a[0]
@@ -356,8 +370,62 @@ def stance_stride(samples,hz):
     stable=[v for v in speeds if abs(v-median)<=.45*median]
     if len(stable)<6:
         return None
-    step=float(np.median(stable))*period
-    return round(step,1) if .25<=step<=3 else None
+    return float(np.median(stable))
+
+
+def approximate_directional_steps(feet,hz):
+    # Lower-ankle transitions approximate alternating contact times.
+    valid=[f for f in feet if f is not None]
+    if hz<12 or len(valid)<max(18,hz*1.5):
+        return {}
+    arr=np.asarray(valid)
+    forward=arr[:,7]
+    reliable=abs(forward)>.075
+    if reliable.sum()<max(8,len(arr)*.4):
+        return {}
+    direction=np.sign(np.median(forward[reliable]))
+    if np.mean(forward[reliable]*direction>0)<.75:
+        return {}
+    speed=stance_speed(arr,direction,hz)
+    if speed is None:
+        return {}
+    intervals={0:[],1:[]}
+    previous=None
+    candidate=None
+    for i in range(1,len(arr)-1):
+        a,b,c=arr[i-1:i+2]
+        if c[0]-a[0]>3.2/hz:
+            previous=candidate=None
+            continue
+        height=(b[2]-b[4])/b[6]
+        next_height=(c[2]-c[4])/c[6]
+        if abs(height)<.04 or abs(next_height)<.04 or height*next_height<=0:
+            continue
+        side=0 if height>0 else 1
+        # The lower foot should be moving back relative to the hips.
+        col=1+2*side
+        if -direction*(c[col]*c[5]-b[col]*b[5])<=0:
+            continue
+        if previous is None:
+            candidate=(side,b[0])
+        elif side!=previous and candidate is not None:
+            dt=b[0]-candidate[1]
+            if .13<=dt<=.55:
+                intervals[previous].append(dt)
+            candidate=(side,b[0])
+        previous=side
+    result={}
+    for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
+        vals=intervals[side]
+        if len(vals)<3:
+            continue
+        period=float(np.median(vals))
+        consistent=[v for v in vals if abs(v-period)<=.3*period]
+        if len(consistent)>=3:
+            estimate=speed*float(np.median(consistent))
+            if .25<=estimate<=3.0:
+                result[key]=round(estimate,1)
+    return result
 
 
 def directional_steps(feet,positions,hz):
