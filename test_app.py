@@ -107,6 +107,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(rhythm[0]["title"],"脚の切り替え・リズム")
         self.assertEqual(asymmetry[0]["title"],"左右の脚の動き")
         self.assertEqual(len({reach[0]["drill"],rhythm[0]["drill"],asymmetry[0]["drill"]}),3)
+        arm=choose_training(.1,.1,None,"side",posture,True,.4)
+        self.assertEqual(arm[0]["title"],"腕と脚の連動")
+        for plan in [reach[0],rhythm[0],asymmetry[0],arm[0]]:
+            self.assertEqual(len(plan["practice_steps"]),3)
+            self.assertTrue(plan["why"] and plan["transfer"] and plan["avoid"])
 
     def test_background_pan(self):
         import cv2

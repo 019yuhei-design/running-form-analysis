@@ -223,6 +223,7 @@ class Run:
         self.instant_gaps = []
         self.forward_samples = []
         self.height_samples = []
+        self.arm_samples = []
 
     def record(self, frame, match):
         pose,xy = match
@@ -239,6 +240,8 @@ class Run:
 
         dx,dy = xy[11:13].mean(0)-xy[23:25].mean(0)
         self.angles.append(math.degrees(math.atan2(abs(dx),-dy)))
+        if min(pose[k].visibility for k in (11,12,13,14,15,16))>=.6:
+            self.arm_samples.append(((xy[15,0]-xy[11,0])/scale,(xy[16,0]-xy[12,0])/scale))
         toe_vectors = [xy[j+2,0]-xy[j,0] for j in (29,30)
                        if min(pose[k].visibility for k in (j,j+2))>=.5]
         forward = float(np.median(toe_vectors)/scale) if toe_vectors else None
@@ -311,7 +314,7 @@ class Run:
         reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
         stride_uncertain = directional_disagreement(directional)
         posture = posture_feedback(self.forward_samples, side_view, condition)
-        training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,self.samples)
+        training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,self.samples,self.arm_samples if side_view else ())
         model_height = estimate_model_height(self.height_samples)
         return dict(auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,stride_reason=reason,stride_uncertain=stride_uncertain,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
@@ -364,7 +367,7 @@ def estimate_model_height(samples):
     return round(median,3)
 
 
-def technique_advice(feet,world_feet,hz,condition,posture,knee_samples=()):
+def technique_advice(feet,world_feet,hz,condition,posture,knee_samples=(),arm_samples=()):
     """Use visible motion for cues; provide a general drill when observations are insufficient."""
     samples=[f for f in feet if f is not None]
     if len(samples)<hz*1.3:
@@ -403,10 +406,16 @@ def technique_advice(feet,world_feet,hz,condition,posture,knee_samples=()):
         spans=high-low
         if min(spans)>=20:
             knee_gap=float(spans[0]-spans[1])
-    return choose_training(reach,variation,knee_gap,condition,posture,len(contacts)>=4)
+    arm_gap=None
+    if len(arm_samples)>=max(12,hz):
+        low,high=np.percentile(arm_samples,[10,90],axis=0)
+        spans=high-low
+        if min(spans)>.25 and abs(spans[0]-spans[1])>.25:
+            arm_gap=float(spans[0]-spans[1])
+    return choose_training(reach,variation,knee_gap,condition,posture,len(contacts)>=4,arm_gap)
 
 
-def choose_training(reach,variation,knee_gap,condition,posture,has_contacts):
+def choose_training(reach,variation,knee_gap,condition,posture,has_contacts,arm_gap=None):
     """Choose only the drills related to the user's observed features."""
     candidates=[]
     def add(priority,**drill):
@@ -439,6 +448,16 @@ def choose_training(reach,variation,knee_gap,condition,posture,has_contacts):
             amount="10mの軽いスキップを2本、10mのリズムランを2本。",
             strength="その場の軽いマーチを左右10回ずつ。",
             check="同じ速度で撮影し、左右の足音の間隔を聞き比べる。")
+    if arm_gap is not None:
+        side="右" if arm_gap>0 else "左"
+        add(78,title="腕と脚の連動",observation=f"{side}腕の前後の振り幅が反対側より小さく映っています。撮影角度の影響もあります。",
+            cue="肩の力を抜き、反対の脚と腕を同じタイミングで動かそう。",
+            muscles="肩周り・背中・体幹",
+            drill="立位の腕振り → 交互マーチ",
+            how="肘を軽く曲げ、肩をリラックスして前後に振ります。右腕と左膝、左腕と右膝をそろえます。",
+            amount="腕振り10秒を2回。交互マーチ10mを1〜2本。",
+            strength="四つんばいで反対の腕と脚を伸ばし戻す（左右5回程度）。",
+            check="横から撮り、左右で腕が止まっていないか、肩がすくまないか確認。")
     if posture.get("label")=="上体が後ろに傾き気味":
         add(75,title="上体・姿勢",observation=posture["message"],
             cue="胸を反らせすぎず、頭から腰を自然に伸ばそう。",
@@ -476,7 +495,54 @@ def choose_training(reach,variation,knee_gap,condition,posture,has_contacts):
             strength="無理のない範囲でヒップリフトを8回程度。",
             check="次は全身が真横から映る動画で接地とリズムを確認。")
     candidates.sort(key=lambda item:-item[0])
-    return [drill for priority,drill in candidates[:2]]
+    priorities={
+        "接地・足を戻す":(
+            "接地前に足を自然に下へ戻す動きを練習し、前方に足を投げ出しすぎる癖を確認します。",
+            ["立った姿勢で、片方の膝を軽く前に上げる。","反対の腕を前に出し、上げた足を腰の近くへ戻す。","左右交互に2〜3歩ずつ前へ進み、リズムができたら軽く走り出す。"],
+            "着地後に足をすばやく戻す感覚を10〜15mの力まない加速に持ち込む。",
+            "足を無理に真下へ押しつけたり、つま先接地を強制したりしない。"),
+        "左右の脚の動き":(
+            "左右で異なる膝の動きを再確認し、連動とバランスを練習します。",
+            ["腰を起こして、片足を軽く持ち上げる。","膝と反対側の腕を前へ出し、元の位置に戻す。","反対側も同じテンポで繰り返し、歩きながら行う。"],
+            "同じリズムのまま10mの軽いランへつなげる。",
+            "片方だけ高く上げようとせず、動きは痛みのない範囲。"),
+        "脚の切り替え・リズム":(
+            "足を切り替える一定のタイミングを練習して、走りのリズムを整えます。",
+            ["小さく弾んで、膝と反対の腕を前へ。","右・右、左・左の順で軽く弾み、前へ進む。","弾む高さを小さくして左右交互のランへ切り替える。"],
+            "同じ足音のリズムを保って短い区間を走る。",
+            "無理に高く跳んだり、テンポを速くしすぎたりしない。"),
+        "腕と脚の連動":(
+            "左右の腕と脚の連動を確かめ、余計な肩の力を減らす練習です。",
+            ["肩を下げてリラックスし、肘を楽に曲げる。","左右の腕を自然に前後へ振る。","交互に膝を上げ、反対側の腕の動きを合わせる。"],
+            "軽い加速中も同じタイミングで腕を動かす。",
+            "肩をすくめたり、腕を体の前で大きく交差させたりしない。"),
+        "上体・姿勢":(
+            "上体を無理なく支える姿勢と、加速時に自然に起きる動きを確認します。",
+            ["壁に手を軽く添えて姿勢を整える。","片方ずつ膝を小さく前に運ぶ。","壁から離れ、姿勢を保ったまま歩きから軽いランへ。"],
+            "短い区間を徐々に加速し、頭と肩が自然に動くか確認。",
+            "腰だけを曲げたり、背中を無理に反らせたりしない。"),
+        "加速のつなぎ":(
+            "出だしの一歩から走りへ切り替わる際の動きを練習します。",
+            ["自然な歩きで腕を前後に振る。","少しずつ脚のテンポを上げる。","軽いランに移り、力まず最後まで進む。"],
+            "短い加速を撮影し、最初の数歩からの変化を確認する。",
+            "いきなり全力で走り出したり、最初の一歩を無理に広げたりしない。"),
+        "接地リズムの維持":(
+            "安定したリズムを短い走りに持ち込み、動きの再現性を高める練習です。",
+            ["足首を軽く動かしながらその場で足踏み。","小さな歩幅で前へ進む。","足音をそろえたまま軽いランに切り替える。"],
+            "同じテンポのまま10〜15mの軽い加速を試す。",
+            "足首を固めたり、つま先だけで無理に弾んだりしない。"),
+        "まずは走りの基本を確認":(
+            "映像だけでは課題を特定できなかったため、走りの基本動作を確認します。",
+            ["背すじを自然に伸ばして立つ。","膝と反対の腕をゆっくり前に出す。","左右をそろえながら軽いランへ移る。"],
+            "次回は真横から撮影し、同じ区間を比較する。",
+            "疲れてフォームが乱れたら休憩し、無理に繰り返さない。")
+    }
+    result=[]
+    for priority,drill in candidates[:3]:
+        why,steps,transfer,avoid=priorities[drill["title"]]
+        drill.update(why=why,practice_steps=steps,transfer=transfer,avoid=avoid)
+        result.append(drill)
+    return result
 
 
 def posture_feedback(samples, side_view, condition):
