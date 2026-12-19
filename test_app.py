@@ -86,6 +86,14 @@ class Tests(unittest.TestCase):
         self.assertIsNone(estimate_steps(times,[0]*120,30))
         self.assertIsNone(estimate_steps(times,[None]*120,30))
 
+    def test_automatic_stride(self):
+        from analysis import automatic_stride
+        samples = [(i/30, i/30*400, .01, np.sin(i/30*2*np.pi*1.5), 0)
+                   for i in range(120)]
+        self.assertAlmostEqual(automatic_stride(samples,30),1.3,places=1)
+        self.assertIsNone(automatic_stride([(t,0,k,a,c) for t,x,k,a,c in samples],30))
+        self.assertIsNone(automatic_stride([(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(samples)],30))
+
     def test_numbers(self):
         from analysis import track_frame
         runs = []

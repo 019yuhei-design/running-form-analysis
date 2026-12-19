@@ -43,12 +43,12 @@
        const method=f.querySelector('select').value
        const sd=f.querySelector('.stride-distance').valueAsNumber
        const stepInput=f.querySelector('.stride-steps')
-       const strideEstimated=Boolean(sd&&!stepInput.value&&stepInput.dataset.estimate)
-       const sn=strideEstimated?Number(stepInput.dataset.estimate):stepInput.valueAsNumber
+       const strideEstimated=Boolean(sd&&!stepInput.value&&stepInput.dataset.estimate)||(!sd&&!stepInput.value&&Boolean(d.autoStride))
+       const sn=sd&&strideEstimated?Number(stepInput.dataset.estimate):stepInput.valueAsNumber
        if((sd||sn)&&!(sd>0&&sn>0)){
          msg.textContent='歩幅を残すには距離と歩数を入力してください';return
        }
-       const stride=sd>0&&sn>0?sd/sn:null
+       const stride=sd>0&&sn>0?sd/sn:(Number(d.autoStride)||null)
        const records=read()
        if((distance||seconds)&&!(distance&&seconds&&name)){
          msg.textContent='タイムを残すときは名前・距離・秒数を入力してください';return
