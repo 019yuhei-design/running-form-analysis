@@ -4,8 +4,8 @@
 
 ## アプリを開く
 
-- [走り方分析アプリ sprint navi（スプナビ）公式サイト](https://running-form-analysis-1.onrender.com/)
-- [撮影方法と使い方](https://running-form-analysis-1.onrender.com/guide)
+- [走り方分析アプリ sprint navi（スプナビ）公式サイト](https://sprintnavi.onrender.com/)
+- [撮影方法と使い方](https://sprintnavi.onrender.com/guide)
 
 ## 主な機能
 
