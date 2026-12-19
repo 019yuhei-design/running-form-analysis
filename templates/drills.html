@@ -1,0 +1,8 @@
+{% macro lesson(key) %}
+{% set title = {'march':'足踏みから軽いラン','accel':'歩きから加速','skip':'スキップからラン'}[key] %}
+<figure style="margin:14px 0">
+<figcaption style="margin-bottom:6px;font-weight:bold">{{title}} · 18秒</figcaption>
+<video aria-label="{{title}}のお手本" style="width:100%;display:block;aspect-ratio:16/9;background:#0a1c30;border-radius:12px" playsinline controls preload="none" src="{{url_for('static',filename='drills/'+key+'.mp4')}}"></video>
+<small>0秒 お手本　6秒 スロー　12秒 軽いランへ<br>音に合わせて、水色の右脚と灰色の左脚を動かそう。</small>
+</figure>
+{% endmacro %}

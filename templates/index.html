@@ -68,7 +68,19 @@ label{display:block;font-weight:650;margin:14px 0 6px}summary{cursor:pointer;pad
 <button type="submit">全員を分析する</button>
 <p id="state" role="status"></p></div>
 <p class="note">使用許可のある動画だけを選んでください。動画は解析用サーバーに送信されます。元動画は処理後に削除します。結果動画はこのブラウザで30分間再生できます。</p>
-</form>{% include 'registry.html' %}</main>
+</form>
+<section style="margin:18px 0;background:white;padding:18px;border-radius:16px;cursor:auto">
+<h2>ドリル動画で練習しよう</h2>
+<p class="note">動画の送信は不要です。準備運動をしてから、平らで安全な場所で無理なく試しましょう。</p>
+{% from "drills.html" import lesson %}
+{% for key,title in [('march','足踏みから軽いラン'),('accel','歩きから加速'),('skip','スキップからラン')] %}
+<details class="lesson" ontoggle="if(!this.open)this.querySelector('video').pause()">
+<summary style="color:#006550;font-weight:bold;font-size:17px">{{loop.index}}　{{title}}</summary>
+{{lesson(key)}}
+</details>
+{% endfor %}
+</section>
+{% include 'registry.html' %}</main>
 <script>
 const form=document.querySelector('form'), files=document.querySelector('#videos'),
 clips=document.querySelector('#clips'), statusBox=document.querySelector('#state'), btn=form.querySelector('[type=submit]')

@@ -57,6 +57,8 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <div class="features">
 <div style="background:#e6f6f0;padding:16px;border-radius:14px;margin:12px 0">
 <h3>次の練習で試すこと</h3>
+{% from "drills.html" import lesson %}
+{{lesson(a.coach.demo|default('march'))}}
 {% if a.coach.drill %}
 <strong>{{a.coach.focus}}</strong><p>{{a.coach.drill}}</p>
 {% else %}
@@ -93,7 +95,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <script>
 function pick(b,index,t){
  const card=b.closest('article')
- card.querySelectorAll('.run').forEach((r,j)=>r.hidden=index!==j)
+ card.querySelectorAll('.run').forEach((r,j)=>{r.hidden=index!==j;if(r.hidden)r.querySelectorAll("video").forEach(v=>v.pause())})
  card.querySelectorAll('.picker button').forEach(p=>p.setAttribute('aria-pressed',String(b===p)))
  const v=card.querySelector('video')
  if(v.hasAttribute('src')){v.pause();v.currentTime=t+.04}
