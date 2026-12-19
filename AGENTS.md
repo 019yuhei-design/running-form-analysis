@@ -4,7 +4,8 @@
 - Flask: app.py
 - MediaPipe Tasks PoseLandmarker Lite / OpenCV: analysis.py
 - templates/index.html, templates/result.html
-- Render公開先: https://running-form-analysis-1.onrender.com/
+- Render公開先: https://sprintnavi.onrender.com/
+- 旧URL（引き続き利用可能）: https://running-form-analysis-1.onrender.com/
 - main の更新は自動デプロイにつながるため、機能変更は別ブランチとPRでレビューしてから反映する。
 
 ## 現状
