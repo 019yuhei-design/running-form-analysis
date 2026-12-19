@@ -76,6 +76,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if not primary_step and primary_instant %}<button type="button" onclick="replay(this,{{primary_instant.time}})">この瞬間を見る</button>{% endif %}
 <div class="opposite"><span>左足の着地 → 右足の着地</span><b>{{'約 %.1f m'|format(left) if left else '未検出'}}</b></div>
 <div class="opposite"><span>右足の着地 → 左足の着地</span><b>{{'約 %.1f m'|format(right) if right else '未検出'}}</b></div>
+{% for key,value in a.side_reference.items() %}{% if a.direction_method.get(key) != "真横に近い区間の着地移動" %}<small style="margin-top:8px">真横に近い区間の参考：{{"左→右" if key=="left_to_right" else "右→左"}} 約{{'%.1f'|format(value)}}m</small>{% endif %}{% endfor %}
 {% if a.stride_uncertain %}<p style="background:#593e29;color:#fff0cb;padding:10px;border-radius:7px;font-size:13px">左右の参考値の差が大きいため、今回のストライドは信頼性が低いです。走り方の判断に使わず、実測で確かめてください。</p>{% endif %}
 {% if not left and li and primary_instant != li %}<small>右足が前の瞬間の足幅 約{{'%.1f'|format(li.value)}}m</small>{% endif %}
 {% if not right and ri and primary_instant != ri %}<small>左足が前の瞬間の足幅 約{{'%.1f'|format(ri.value)}}m</small>{% endif %}
@@ -87,9 +88,9 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.ready %}<div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
 <div class="tip next"><strong>↗ 次に意識すること</strong><p>{{a.tips.goal if a.tips else '全身が映るように撮影しよう。'}}</p>{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">この場面を見る</button>{% endif %}</div>
 <section class="training">
-<h3>速くなるための練習メニュー</h3><p class="training-note">動画で確認できた動きに応じた提案です。筋肉の強さや練習不足は映像だけでは測れません。</p>
+<h3>速くなるための練習メニュー</h3><p class="training-note">今回の映像から優先して取り組む練習を選びました。筋力不足は動画だけでは判断できません。</p>
 {% for advice in a.training %}
-<div class="training-card"><h4>{{advice.title}}</h4><p class="observation">{{advice.observation}}</p><strong>{{advice.cue}}</strong><p><b>練習名</b>　{{advice.drill}}</p><p>{{advice.how}}</p><p class="amount">{{advice.amount}}</p><p><b>できたかチェック</b>　{{advice.check}}</p><p class="muscles"><b>関係する筋肉</b>　{{advice.muscles}}</p><p><b>補助トレーニング</b>　{{advice.strength}}</p></div>
+<div class="training-card"><small>{{"今日の優先練習" if loop.first else "合わせて試す練習"}}</small><h4>{{advice.title}}</h4><p class="observation">{{advice.observation}}</p><strong>{{advice.cue}}</strong><p><b>練習名</b>　{{advice.drill}}</p><p>{{advice.how}}</p><p class="amount">{{advice.amount}}</p><p><b>できたかチェック</b>　{{advice.check}}</p><p class="muscles"><b>関係する筋肉</b>　{{advice.muscles}}</p><p><b>補助トレーニング</b>　{{advice.strength}}</p></div>
 {% endfor %}
 <small>準備運動後に指導者と無理なく行ってください。痛みが出たら中止しましょう。練習例の参考：<a href="https://worldathletics.org/personal-best/performance/jereem-richards-games-drills-develop-speed" target="_blank" rel="noopener noreferrer">World Athletics</a></small>
 </section>

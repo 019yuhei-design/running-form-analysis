@@ -94,11 +94,31 @@ class Tests(unittest.TestCase):
         self.assertEqual(posture_feedback([(12,.2)]*20,False,"")["label"],"判定保留")
 
     def test_technique_advice(self):
-        from analysis import technique_advice
+        from analysis import technique_advice, choose_training
         result=technique_advice([],[],15,"",{"message":"判定保留"})
-        self.assertEqual([r["title"] for r in result],["接地","脚の切り替え","上体と腕振り"])
+        self.assertEqual([r["title"] for r in result],["まずは走りの基本を確認"])
         self.assertIn("一般的",result[0]["observation"])
         self.assertTrue(all(r["amount"] and r["muscles"] and r["check"] for r in result))
+        posture={"label":"前傾を保てています","message":"安定"}
+        reach=choose_training(.8,.1,None,"side",posture,True)
+        rhythm=choose_training(.1,.4,None,"side",posture,True)
+        asymmetry=choose_training(.1,.1,25,"side",posture,True)
+        self.assertEqual(reach[0]["title"],"接地・足を戻す")
+        self.assertEqual(rhythm[0]["title"],"脚の切り替え・リズム")
+        self.assertEqual(asymmetry[0]["title"],"左右の脚の動き")
+        self.assertEqual(len({reach[0]["drill"],rhythm[0]["drill"],asymmetry[0]["drill"]}),3)
+
+    def test_background_pan(self):
+        import cv2
+        from analysis import background_shift
+        rng=np.random.default_rng(45)
+        before=rng.integers(0,256,(240,320),dtype=np.uint8)
+        after=cv2.warpAffine(before,np.float32([[1,0,32],[0,1,6]]),(320,240))
+        shift=background_shift(before,after,np.full(before.shape,255,np.uint8))
+        self.assertIsNotNone(shift)
+        self.assertTrue(np.allclose(shift,[32,6],atol=3))
+        empty=np.zeros_like(before)
+        self.assertIsNone(background_shift(empty,empty,np.full(empty.shape,255,np.uint8)))
 
     def test_stance_stride(self):
         from analysis import stance_stride, approximate_directional_steps
