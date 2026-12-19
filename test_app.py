@@ -120,6 +120,19 @@ class Tests(unittest.TestCase):
         empty=np.zeros_like(before)
         self.assertIsNone(background_shift(empty,empty,np.full(empty.shape,255,np.uint8)))
 
+    def test_model_height_scale(self):
+        from analysis import model_height_sample, estimate_model_height
+        points=[SimpleNamespace(x=0.,y=0.,z=0.,visibility=1) for _ in range(33)]
+        for i,x,y in [(7,-.075,-.75),(8,.075,-.75),(11,-.17,-.5),(12,.17,-.5),
+                      (23,-.1,0),(24,.1,0),(25,-.1,.38),(26,.1,.38),
+                      (27,-.1,.76),(28,.1,.76),(29,-.1,.82),(30,.1,.82)]:
+            points[i].x=x;points[i].y=y
+        sample=model_height_sample(points,points)
+        self.assertAlmostEqual(sample,1.67,places=1)
+        self.assertIsNotNone(estimate_model_height([sample]*8))
+        self.assertIsNone(estimate_model_height([sample]))
+        self.assertIsNone(estimate_model_height([1,1,1,2,2,2]))
+
     def test_stance_stride(self):
         from analysis import stance_stride, approximate_directional_steps
         samples = []

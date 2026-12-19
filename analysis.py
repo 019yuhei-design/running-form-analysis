@@ -222,6 +222,7 @@ class Run:
         self.world_foot_samples = []
         self.instant_gaps = []
         self.forward_samples = []
+        self.height_samples = []
 
     def record(self, frame, match):
         pose,xy = match
@@ -311,11 +312,56 @@ class Run:
         stride_uncertain = directional_disagreement(directional)
         posture = posture_feedback(self.forward_samples, side_view, condition)
         training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,self.samples)
-        return dict(auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,stride_reason=reason,stride_uncertain=stride_uncertain,stride_method=method,posture=posture,training=training,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
+        model_height = estimate_model_height(self.height_samples)
+        return dict(auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,stride_reason=reason,stride_uncertain=stride_uncertain,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
                     coach=coach)
+
+
+def model_height_sample(world, pose):
+    """Estimate the AI skeleton's standing scale from bone lengths, in metres."""
+    if world is None or len(world)<33:
+        return None
+    if min(pose[i].visibility for i in (11,12,23,24))<.5:
+        return None
+    if max(pose[7].visibility,pose[8].visibility)<.5:
+        return None
+    xyz=np.asarray([(p.x,p.y,p.z) for p in world],float)
+    if not np.isfinite(xyz).all():
+        return None
+    lengths=[]
+    for hip,knee,ankle,heel in ((23,25,27,29),(24,26,28,30)):
+        if min(pose[i].visibility for i in (hip,knee,ankle,heel))<.5:
+            continue
+        thigh=np.linalg.norm(xyz[hip]-xyz[knee])
+        shin=np.linalg.norm(xyz[knee]-xyz[ankle])
+        foot=np.linalg.norm(xyz[ankle]-xyz[heel])
+        if .15<thigh<.65 and .15<shin<.65 and .015<foot<.18:
+            lengths.append(thigh+shin+foot)
+    if not lengths:
+        return None
+    shoulders=xyz[11:13].mean(axis=0)
+    hips=xyz[23:25].mean(axis=0)
+    ears=xyz[7:9].mean(axis=0)
+    torso=np.linalg.norm(shoulders-hips)
+    neck_head=np.linalg.norm(ears-shoulders)
+    head_top=.65*np.linalg.norm(xyz[7]-xyz[8])
+    height=float(np.mean(lengths)+torso+neck_head+head_top)
+    if .25<torso<.75 and .08<neck_head<.45 and .04<head_top<.18 and .8<height<2.3:
+        return height
+    return None
+
+
+def estimate_model_height(samples):
+    values=[v for v in samples if v is not None]
+    if len(values)<5:
+        return None
+    median=float(np.median(values))
+    if np.ptp(np.percentile(values,[20,80]))>.20*median:
+        return None
+    return round(median,3)
 
 
 def technique_advice(feet,world_feet,hz,condition,posture,knee_samples=()):
@@ -1063,6 +1109,9 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                         index = min(range(len(poses)),key=lambda j:np.linalg.norm(
                             pos-np.mean([(poses[j][k].x*shape[0],poses[j][k].y*shape[1]) for k in (11,12,23,24)],axis=0)))
                         world=worlds[index]
+                        height_estimate=model_height_sample(world,poses[index])
+                        if height_estimate is not None:
+                            run.height_samples.append(height_estimate)
                         if len(world)>=33 and min(poses[index][k].visibility for k in (27,28))>=.4:
                             a,b=world[27],world[28]
                             gap=math.hypot(a.x-b.x,a.z-b.z)
