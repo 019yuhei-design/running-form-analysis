@@ -44,6 +44,16 @@ def index():
 # Googleなどの検索エンジン向け設定
 # =====================================
 
+# Public ownership proof for IndexNow, served at the site root.
+INDEXNOW_KEY = "56e2a000f3ac4e1abda83ce70699e0df"
+
+
+@app.get(f"/{INDEXNOW_KEY}.txt")
+def indexnow_proof():
+    return Response(INDEXNOW_KEY, content_type="text/plain; charset=utf-8",
+                    headers={"X-Robots-Tag": "noindex"})
+
+
 @app.route("/robots.txt")
 def robots_txt():
     content = """User-agent: *
