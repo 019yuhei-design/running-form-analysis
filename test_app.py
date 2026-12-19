@@ -180,7 +180,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             src = str(Path(folder)/"test.mp4")
             dst = str(Path(folder)/"out.mp4")
-            writer = cv2.VideoWriter(src,cv2.VideoWriter_fourcc(*"mp4v"),15,(200,200))
+            writer = cv2.VideoWriter(src,cv2.VideoWriter_fourcc(*"mp4v"),30,(200,200))
             for _ in range(45):
                 writer.write(np.zeros((200,200,3),np.uint8))
             writer.release()
@@ -214,6 +214,27 @@ class Tests(unittest.TestCase):
         self.assertEqual(integrated_contact_distances(feet,positions,20),{"left_to_right":.6,"right_to_left":.6})
         self.assertTrue(directional_disagreement({"left_to_right":1.2,"right_to_left":.6}))
         self.assertFalse(directional_disagreement({"left_to_right":1.1,"right_to_left":1.2}))
+
+    def test_confirmed_ground_contacts(self):
+        from analysis import confirmed_contact_distances
+        feet,positions=[],[]
+        for i in range(50):
+            t=i/20
+            step,phase=divmod(i,5)
+            pelvis=i*15
+            left=step%2==0
+            # Two frames of stationary contact, then the foot starts moving again.
+            planted=step*75+(0 if phase<2 else (phase-1)*18)
+            other=pelvis+30
+            lx,rx=(planted,other) if left else (other,planted)
+            feet.append((t,lx-pelvis,100 if left else 70,rx-pelvis,70 if left else 100,.02,50,.2))
+            positions.append((t,pelvis,.02,0,0))
+        result=confirmed_contact_distances(feet,positions,20)
+        self.assertEqual({k:v["value"] for k,v in result.items()},
+                         {"left_to_right":1.5,"right_to_left":1.5})
+        self.assertGreaterEqual(result["left_to_right"]["count"],2)
+        self.assertEqual(confirmed_contact_distances(feet,[(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(positions)],20),{})
+        self.assertEqual(confirmed_contact_distances(feet,[None]*len(positions),20),{})
 
     def test_synced_account(self):
         import tempfile

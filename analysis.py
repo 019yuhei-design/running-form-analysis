@@ -219,6 +219,7 @@ class Run:
         self.ankle_separation = []
         self.metric_positions = []
         self.foot_samples = []
+        self.ground_samples = []
         self.world_foot_samples = []
         self.instant_gaps = []
         self.forward_samples = []
@@ -306,17 +307,25 @@ class Run:
                 if key not in directional:
                     directional[key]=value
                     direction_method[key]="1回以上の着地間隔の参考推定"
+        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz) if side_view else {}
+        for key,measurement in contacts.items():
+            directional[key]=measurement["value"]
+            direction_method[key]="接地した足先の移動距離"
+        if len(directional)==2:
+            stride=round(float(np.mean(list(directional.values()))),2)
+            method="左右の着地間隔の平均"
         instant = instant_foot_width(self.world_foot_samples if any(self.world_foot_samples) else self.foot_samples)
         if self.instant_gaps:
             target=np.percentile([v for v,t in self.instant_gaps],85)
             gap,t=min(self.instant_gaps,key=lambda item:abs(item[0]-target))
             instant["either"]=dict(value=round(float(gap),1),time=round(float(t),2))
         reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
-        stride_uncertain = directional_disagreement(directional)
+        stride_disagreement = directional_disagreement(directional)
+        stride_uncertain = stride_disagreement or bool(directional and len(contacts)<2)
         posture = posture_feedback(self.forward_samples, side_view, condition)
         training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,self.samples,self.arm_samples if side_view else ())
         model_height = estimate_model_height(self.height_samples)
-        return dict(auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,stride_reason=reason,stride_uncertain=stride_uncertain,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
+        return dict(auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
@@ -770,6 +779,80 @@ def directional_disagreement(directional):
     return bool(left and right and abs(left-right)>.35 and max(left,right)>1.45*min(left,right))
 
 
+def confirmed_contact_distances(feet,positions,hz):
+    """Measure between consecutive planted feet in camera-stabilized coordinates."""
+    if hz<12:
+        return {}
+    events=[]
+    for i in range(1,min(len(feet),len(positions))):
+        previous,current=feet[i-1:i+1]
+        p,q=positions[i-1:i+1]
+        if previous is None or current is None or p is None or q is None:
+            continue
+        dt=current[0]-previous[0]
+        if not 0<dt<=1.6/hz or p[4]!=q[4]:
+            continue
+        if previous[7]*current[7]<=0 or min(abs(previous[7]),abs(current[7]))<.075:
+            continue
+        # A planted foot should be lower than the other foot and nearly stationary
+        # after compensating for the camera's pan.
+        side=0 if current[2]>current[4] else 1
+        if (previous[2]-previous[4])*(current[2]-current[4])<=0:
+            continue
+        if min(abs(previous[2]-previous[4])/previous[6],abs(current[2]-current[4])/current[6])<.04:
+            continue
+        col=1+2*side
+        x0=p[1]+previous[col]
+        x1=q[1]+current[col]
+        scale=(p[2]+q[2])/2
+        if abs(x1-x0)*scale/dt>2.4 or max(p[2],q[2])>1.25*min(p[2],q[2]):
+            continue
+        # Consecutive stable frames belong to the same contact, not extra steps.
+        if events and events[-1][1]==side and events[-1][3]==q[4] and current[0]-events[-1][0]<.65:
+            continue
+        events.append((previous[0],side,i-1,q[4],float(np.sign(current[7]))))
+
+    lengths={0:[],1:[]}
+    for a,b in zip(events,events[1:]):
+        t0,side,i,segment,direction=a
+        t1,next_side,j,next_segment,next_direction=b
+        if side==next_side or segment!=next_segment or direction!=next_direction or not .10<=t1-t0<=.55:
+            continue
+        samples=positions[i:j+1]
+        if any(p is None or p[4]!=segment for p in samples):
+            continue
+        if any(not 0<q[0]-p[0]<=1.6/hz for p,q in zip(samples,samples[1:])):
+            continue
+        scales=[p[2] for p in samples]
+        if max(scales)>1.35*min(scales):
+            continue
+        pelvis=sum((q[1]-p[1])*(p[2]+q[2])/2 for p,q in zip(samples,samples[1:]))
+        if pelvis*direction<=.15:
+            continue
+        start,end=feet[i],feet[j]
+        length=direction*(pelvis+end[1+2*next_side]*end[5]-start[1+2*side]*start[5])
+        if .25<=length<=3:
+            lengths[side].append((length,t0,t1))
+
+    result={}
+    for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
+        values=lengths[side]
+        if len(values)<2:
+            continue
+        median=float(np.median([value[0] for value in values]))
+        stable=[value for value in values if abs(value[0]-median)<=.25*median]
+        if len(stable)<2 or len(stable)<.6*len(values):
+            continue
+        median=float(np.median([value[0] for value in stable]))
+        low=min(value[0] for value in stable)
+        high=max(value[0] for value in stable)
+        if high-low>.25*median:
+            continue
+        representative=min(stable,key=lambda value:abs(value[0]-median))
+        result[key]=dict(value=round(median,2),count=len(stable),start=round(representative[1],2),end=round(representative[2],2),low=round(low,2),high=round(high,2))
+    return result
+
+
 def integrated_contact_distances(feet,positions,hz):
     """Integrate corrected pelvis displacement and add each landing-foot offset."""
     if hz<12:
@@ -920,12 +1003,14 @@ def background_shift(previous, current, mask):
     return fit(before,after)
 
 
-def pose_metres_per_pixel(world, xy):
+def pose_metres_per_pixel(world, xy, pose=None):
     if world is None or len(world)<33:
         return None
     xyz = np.array([(p.x,p.y,p.z) for p in world])
     ratios = []
     for a,b in ((11,23),(12,24),(23,25),(24,26),(25,27),(26,28)):
+        if pose is not None and min(pose[a].visibility,pose[b].visibility)<.5:
+            continue
         delta = xyz[a]-xyz[b]
         image = np.linalg.norm(xy[a]-xy[b])
         length = np.linalg.norm(delta[:2])
@@ -1117,7 +1202,9 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
         if not 1<=fps<=240 or min(w,h)<16 or w*h>9000000:
             raise ValueError("動画を読み込めません。MP4で再試行してください。")
         cap.set(cv2.CAP_PROP_POS_MSEC,start*1000)
-        step = max(1,math.ceil(fps/24)) if fast else 1
+        # Keep ordinary 30 fps footage intact: sprint ground contact can span only
+        # two or three frames, so halving it often hides the landing altogether.
+        step = max(1,math.ceil(fps/30.1)) if fast else 1
         def size(limit):
             return tuple(max(2,int(n*min(1,limit/max(w,h)))//2*2) for n in (w,h))
         shape = size(720)
@@ -1168,7 +1255,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                 for run in runs:
                     if not run.times or run.times[-1]!=count*step/fps:
                         continue
-                    sample = foot_sample = world_sample = None
+                    sample = foot_sample = world_sample = ground_sample = None
                     if len(worlds)==len(poses) and poses:
                         xy = run.joints[-1].astype(float)
                         pos = xy[[11,12,23,24]].mean(axis=0)
@@ -1184,7 +1271,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                             if .08<=gap<=2.2:
                                 run.instant_gaps.append((gap,run.times[-1]))
                         world_sample=world_foot_sample(run.times[-1],world,poses[index])
-                        scale = pose_metres_per_pixel(worlds[index],xy)
+                        scale = pose_metres_per_pixel(worlds[index],xy,poses[index])
                         if scale is not None and run.ankle_separation[-1] is not None:
                             hip=xy[23:25].mean(axis=0)
                             rel=xy[[27,28]]-hip
@@ -1192,10 +1279,17 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                             if fwd is not None:
                                 foot_sample=(run.times[-1],float(rel[0,0]),float(rel[0,1]),
                                              float(rel[1,0]),float(rel[1,1]),scale,run.positions[-1][2],fwd)
+                                # Use the lowest visible heel or toe of each shoe for ground contacts.
+                                if run.positions[-1][4]<.68 and min(poses[index][k].visibility for k in (29,30,31,32))>=.5:
+                                    left=max((xy[29],xy[31]),key=lambda p:p[1])-hip
+                                    right=max((xy[30],xy[32]),key=lambda p:p[1])-hip
+                                    ground_sample=(run.times[-1],float(left[0]),float(left[1]),
+                                                   float(right[0]),float(right[1]),scale,run.positions[-1][2],fwd)
                             sample=(run.times[-1],float(xy[23:25,0].mean()-camera_offset[0]),
                                     scale,run.ankle_separation[-1],camera_segment)
                     run.metric_positions.append(sample)
                     run.foot_samples.append(foot_sample)
+                    run.ground_samples.append(ground_sample)
                     run.world_foot_samples.append(world_sample)
                 count += 1
 
