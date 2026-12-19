@@ -62,7 +62,7 @@
  get('account-hide').onclick=()=>{get('account-secret-value').value='';get('account-secret').hidden=true}
  get('export-runs').onclick=()=>{
    const url=URL.createObjectURL(new Blob([JSON.stringify(records(),null,2)],{type:'application/json'}))
-   const a=el('a');a.href=url;a.download='sprintanalyzer-records.json';a.click();URL.revokeObjectURL(url)
+   const a=el('a');a.href=url;a.download='runvelio-records.json';a.click();URL.revokeObjectURL(url)
  }
  function drawChart(items){
    const people=get('progress-person'),person=people.value
