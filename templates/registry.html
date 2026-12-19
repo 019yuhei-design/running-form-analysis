@@ -15,7 +15,7 @@
        const block=document.createElement('details'),title=document.createElement('summary')
        title.textContent=(item.number?item.number+'番　':'')+item.name+'　'+item.date+(item.lane?'　第'+item.lane+'レーン':'')
        if(item.seconds)title.textContent+='　'+item.distance+'m '+item.seconds.toFixed(2)+'秒（'+item.method+'） '+item.change
-       if(item.stride)title.textContent+="　平均歩幅 "+item.stride.toFixed(2)+"m／歩"
+       if(item.stride)title.textContent+="　平均歩幅 "+item.stride.toFixed(2)+"m／歩・2歩分 "+(item.stride*2).toFixed(2)+"m" + (item.strideEstimated?"（推定）":"")
        const p=document.createElement('p')
        p.style.whiteSpace='pre-line'
        p.style.overflowWrap='anywhere'
@@ -42,7 +42,9 @@
        const seconds=f.querySelector('.seconds').valueAsNumber
        const method=f.querySelector('select').value
        const sd=f.querySelector('.stride-distance').valueAsNumber
-       const sn=f.querySelector('.stride-steps').valueAsNumber
+       const stepInput=f.querySelector('.stride-steps')
+       const strideEstimated=Boolean(sd&&!stepInput.value&&stepInput.dataset.estimate)
+       const sn=strideEstimated?Number(stepInput.dataset.estimate):stepInput.valueAsNumber
        if((sd||sn)&&!(sd>0&&sn>0)){
          msg.textContent='歩幅を残すには距離と歩数を入力してください';return
        }
@@ -54,7 +56,7 @@
        const prev=seconds&&records.find(r=>r.name===name&&r.distance===distance&&r.method===method&&r.seconds)
        const diff=prev?Math.round((seconds-prev.seconds)*100):0
        const change=prev?(diff===0?'前回と同じタイム':'前回より'+(Math.abs(diff)/100).toFixed(2)+'秒'+(diff<0?'短縮':'遅い')):''
-       const item={distance,seconds,method,change,stride,uid:crypto.randomUUID(),name:name||'走行記録',number:d.number,date:new Date().toLocaleString('ja-JP'),
+       const item={distance,seconds,method,change,stride,strideEstimated,uid:crypto.randomUUID(),name:name||'走行記録',number:d.number,date:new Date().toLocaleString('ja-JP'),
          text:d.phase+'　'+d.start+'秒から'+d.duration+'秒間'+String.fromCharCode(10)+Array.from(f.previousElementSibling.querySelectorAll("p,strong,figcaption")).map(el=>el.innerText).join(String.fromCharCode(10))}
        localStorage.setItem(key,JSON.stringify([item,...records]))
        msg.textContent=d.number+'番を登録しました　'+change

@@ -82,15 +82,6 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <h3>動きに関わる筋肉</h3>
 <p>膝を曲げるときはもも裏のハムストリングス、伸ばすときはもも前の大腿四頭筋が働きます。動画だけではどの筋肉が弱いかは分かりません。</p>
 <h3>今回の走り</h3>
-<div class="metrics">
-<strong>ストライド（平均歩幅）</strong>
-{% if a.steps %}
-<p>横からの映像で、{{a.steps.start}}〜{{a.steps.end}}秒間に約{{a.steps.count}}歩分の脚の切り替えを検出しました。</p>
-{% else %}
-<p>動画から歩数を推定するには全身が映った真横の映像が必要です。</p>
-{% endif %}
-<p>下の計算欄に、実際の同じ区間の距離と歩数を入れてください。</p>
-</div>
 {% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
 <p class="metrics">体幹の傾き {{a.lean}}°　変化幅 {{a.spread}}°</p>
 {% if a.peers %}<p>同じ時間帯に映った他の{{a.peers}}人の中央値と比べて、体幹の傾きは{% if a.difference==0 %}同じです。{% else %}{{a.difference|abs}}°{{'大きく' if a.difference>0 else '小さく'}}映っています。{% endif %} 撮影角度で変わるため、走力の評価には使えません。</p>{% endif %}
@@ -98,13 +89,25 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 </div>
 <form class="save" data-phase="{{r.phase}}" data-number="{{a.number}}" data-start="{{a.start}}" data-duration="{{a.duration}}">
 <input maxlength="32" placeholder="ニックネーム（任意）" aria-label="ニックネーム">
-<details class="stride" style="width:100%"><summary>ストライドを計算する（任意）</summary>
-<p>区間の最初と最後の接地位置間の実測距離と、その間の歩数を入力してください。1歩＝片足から反対足の接地まで。</p>
-<label>距離（m）<input type="number" class="stride-distance" min="0.01" max="10000" step="0.01" placeholder="例 20"></label>
-<label>歩数<input type="number" class="stride-steps" min="1" max="10000" step="1" placeholder="例 10"></label>
-{% if a.steps %}<button type="button" class="use-steps" data-count="{{a.steps.count}}">推定歩数 {{a.steps.count}} を使う</button><p><small>{{a.steps.start}}〜{{a.steps.end}}秒の距離を入力してください。脚の切り替えから推定した値なので、動画で歩数を確認してください。</small></p>{% endif %}
-<p class="stride-result" role="status">平均歩幅 —</p>
-</details>
+<section class="stride" style="width:100%;background:#eff5fa;padding:16px;border-radius:12px">
+<h3>ストライド測定</h3>
+{% if a.steps %}
+<p>{{a.steps.start}}〜{{a.steps.end}}秒の区間で、推定{{a.steps.count}}歩。区間の距離（m）を入力すると歩幅を推定します。</p>
+<button type="button" onclick="replay(this,{{a.steps.start}})">測定区間を確認</button>
+{% else %}
+<p>走った区間の実測距離（m）と歩数を入れると計算できます。</p>
+{% endif %}
+<div style="display:flex;flex-wrap:wrap;gap:12px">
+<label style="flex:1;min-width:120px">区間の距離（m）<input type="number" class="stride-distance" min="0.01" max="10000" step="0.01" placeholder="例 20" style="width:100%"></label>
+<label style="flex:1;min-width:120px">歩数（接地間の数）<input type="number" class="stride-steps" min="1" max="10000" step="1" {% if a.steps %}data-estimate="{{a.steps.count}}" placeholder="推定 {{a.steps.count}}"{% else %}placeholder="例 10"{% endif %} style="width:100%"></label>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">
+<div style="flex:1;min-width:120px;background:white;padding:12px;border-radius:8px"><small>平均歩幅・1歩</small><br><strong class="stride-result" style="font-size:24px">— m</strong></div>
+<div style="flex:1;min-width:120px;background:white;padding:12px;border-radius:8px"><small>ストライド・2歩分</small><br><strong class="stride-cycle" style="font-size:24px">— m</strong></div>
+</div>
+<p class="stride-status" role="status">距離と歩数から計算します。</p>
+<small>撮影映像だけでは距離の尺度が分からないため、同じ区間の実測距離を入力します。推定歩数は足の切り替えを数えた目安です。2歩分は1歩の平均値×2です。</small>
+</section>
 <details style="width:100%"><summary>タイムも記録する（任意）</summary>
 <p>同じニックネーム・距離・計測方法の前回記録と比較します。動画の長さではなく、実際に測った秒数を入力してください。</p>
 <label>距離（m）<input type="number" min="1" max="100000" class="distance" placeholder="100"></label>
@@ -122,14 +125,19 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% include 'registry.html' %}</main>
 <script>
 document.querySelectorAll('.stride').forEach(box=>{
- const d=box.querySelector('.stride-distance'),n=box.querySelector('.stride-steps'),result=box.querySelector('.stride-result')
+ const distance=box.querySelector('.stride-distance'),steps=box.querySelector('.stride-steps')
+ const single=box.querySelector('.stride-result'),cycle=box.querySelector('.stride-cycle'),status=box.querySelector('.stride-status')
  function update(){
-   const valid=d.valueAsNumber>0&&n.valueAsNumber>0&&d.checkValidity()&&n.checkValidity()
-   result.textContent=valid?'平均歩幅 '+(d.valueAsNumber/n.valueAsNumber).toFixed(2)+' m／歩':'平均歩幅 —'
+   const estimated=!steps.value&&Boolean(steps.dataset.estimate)
+   const count=estimated?Number(steps.dataset.estimate):steps.valueAsNumber
+   const valid=distance.valueAsNumber>0&&count>0&&distance.checkValidity()&&steps.checkValidity()
+   const width=valid?distance.valueAsNumber/count:0
+   single.textContent=valid?width.toFixed(2)+' m':'— m'
+   cycle.textContent=valid?(width*2).toFixed(2)+' m':'— m'
+   status.textContent=valid?(estimated?'推定歩数を使用。動画で歩数を確認すると精度が上がります。':'入力した距離と歩数から計算しました。'):'距離と歩数から計算します。'
  }
- d.addEventListener('input',update);n.addEventListener('input',update)
- const use=box.querySelector('.use-steps')
- if(use)use.addEventListener('click',()=>{n.value=use.dataset.count;update()})
+ distance.addEventListener('input',update)
+ steps.addEventListener('input',update)
 })
 function pick(b,index,t){
  const card=b.closest('article')
