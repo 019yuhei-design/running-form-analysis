@@ -266,8 +266,22 @@ class Run:
         if stride is None and side_view:
             stride = stance_stride(self.foot_samples,hz)
             method = "接地中の脚の動き"
-        directional = integrated_contact_distances(self.foot_samples,self.metric_positions,hz) if side_view else {}
-        direction_method = {key:"接地間の移動距離（AI推定）" for key in directional}
+        # Prefer sufficiently clear side-on frames; do not pick values merely for being larger.
+        clear=[p[4]<.48 and p[2]>=30 for p in self.positions]
+        clear_feet=[f if ok else None for f,ok in zip(self.foot_samples,clear)]
+        clear_metric=[p if ok else None for p,ok in zip(self.metric_positions,clear)]
+        side_reference=integrated_contact_distances(clear_feet,clear_metric,hz) if side_view else {}
+        overall=integrated_contact_distances(self.foot_samples,self.metric_positions,hz) if side_view else {}
+        if len(side_reference)==2:
+            directional=dict(side_reference)
+            direction_method={key:"真横に近い区間の着地移動" for key in directional}
+        else:
+            directional=dict(overall)
+            direction_method={key:"解析区間の着地間移動" for key in directional}
+            for key,value in side_reference.items():
+                if key not in directional:
+                    directional[key]=value
+                    direction_method[key]="真横に近い区間の着地移動"
         if side_view:
             for key,value in directional_steps(self.foot_samples,self.metric_positions,hz).items():
                 if key not in directional:
@@ -296,15 +310,15 @@ class Run:
         reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
         stride_uncertain = directional_disagreement(directional)
         posture = posture_feedback(self.forward_samples, side_view, condition)
-        training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture)
-        return dict(auto_stride=stride,directional=directional,instant=instant,direction_method=direction_method,stride_reason=reason,stride_uncertain=stride_uncertain,stride_method=method,posture=posture,training=training,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
+        training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,self.samples)
+        return dict(auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,stride_reason=reason,stride_uncertain=stride_uncertain,stride_method=method,posture=posture,training=training,steps=steps,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
                     coach=coach)
 
 
-def technique_advice(feet,world_feet,hz,condition,posture):
+def technique_advice(feet,world_feet,hz,condition,posture,knee_samples=()):
     """Use visible motion for cues; provide a general drill when observations are insufficient."""
     samples=[f for f in feet if f is not None]
     if len(samples)<hz*1.3:
@@ -333,47 +347,90 @@ def technique_advice(feet,world_feet,hz,condition,posture):
                     events.append((b[0],side,b[col]*sign/b[6]))
                 previous=side
     contacts=[v for t,side,v in events]
-    intervals=[b[0]-a[0] for a,b in zip(events,events[1:]) if a[1]!=b[1] and .13<=b[0]-a[0]<=.65]
-    if len(contacts)>=4 and np.mean(np.asarray(contacts)>.35)>=.6:
-        contact_note="接地候補の多くで足首が腰より前に見えます。足を前へ伸ばしすぎていないか確認しましょう。"
-        contact_cue="脚を遠くへ伸ばそうとせず、足を腰の近くに戻す意識。"
-    elif len(contacts)>=4:
-        contact_note="接地候補を読み取れました。足首の位置だけではブレーキの強さは判定できません。"
-        contact_cue="足音をそろえながら、地面に触れた足を自然に次の一歩へつなげよう。"
-    else:
-        contact_note="接地の判定に必要な映像が不足しています。ここでは一般的な練習を提案します。"
-        contact_cue="足を遠くへ出そうとせず、自分の腰の近くで軽くリズムを作ろう。"
-    if len(intervals)>=4:
-        rhythm_note=f"脚の切り替え間隔は約{np.median(intervals):.2f}秒（映像上の接地候補）。"
-        if np.std(intervals)/np.mean(intervals)>.25 and condition!="accel":
-            rhythm_note+="間隔にばらつきがあります。同じ速さの区間でリズムを確認しましょう。"
-    else:
-        rhythm_note="連続した脚の切り替えを十分に確認できませんでした。"
-    return [
-        dict(title="接地",observation=contact_note,cue=contact_cue,
-             muscles="ふくらはぎ・お尻・もも前",
-             drill="小さな足踏み → アンクリング",
-             how="その場で小さく足踏み。慣れたら足首を自然に使って短い歩幅で前進します。",
-             amount="目安：10m × 2本。歩いて戻り、余裕がある速さで。",
-             strength="壁に手を添え、両足でゆっくりかかとを上げ下げ（8回程度）。",
-             check="足音が左右で大きく違わないか。無理にかかとを上げ続けない。"),
-        dict(title="脚の切り替え",observation=rhythm_note,
-             cue="膝を前に運び、足を腰の下へ戻すリズムと反対側の腕を合わせよう。",
-             muscles="股関節を曲げる筋肉（腸腰筋など）・もも裏・お尻",
-             drill="Aマーチ → 軽いスキップ",
-             how="右膝と左腕、左膝と右腕を交互に前へ。リズムが整ったら小さなスキップに移ります。",
-             amount="目安：Aマーチ10m、軽いスキップ10mを2回。疲れたら休憩。",
-             strength="仰向けで膝を曲げ、腰をゆっくり上げ下げするヒップリフト（8回程度）。",
-             check="動きを急がず、左右同じように腕と脚が切り替わるか。"),
-        dict(title="上体と腕振り",observation=posture["message"],
-             cue="肩の力を抜き、肘を後ろへ引く動きと脚のリズムを合わせよう。",
-             muscles="体幹・お尻・肩周り",
-             drill="腕振り → ゆっくり加速",
-             how="その場で肘を軽く曲げ、肩をリラックスして腕を前後に振ります。そのまま歩きから軽いランへ。",
-             amount="目安：腕振り10秒 × 2回、その後10m程度の軽い加速。",
-             strength="四つんばいで反対の腕と脚をゆっくり伸ばして戻す（左右5回程度）。",
-             check="肩がすくまないか。体を無理に前へ倒さない。")
-    ]
+    intervals=[b[0]-a[0] for a,b in zip(events,events[1:])
+               if a[1]!=b[1] and .13<=b[0]-a[0]<=.65]
+    reach = float(np.mean(np.asarray(contacts)>.35)) if len(contacts)>=4 else None
+    variation = float(np.std(intervals)/np.mean(intervals)) if len(intervals)>=4 else None
+    knee_gap = None
+    if len(knee_samples)>=max(12,hz):
+        low,high=np.percentile(knee_samples,[10,90],axis=0)
+        spans=high-low
+        if min(spans)>=20:
+            knee_gap=float(spans[0]-spans[1])
+    return choose_training(reach,variation,knee_gap,condition,posture,len(contacts)>=4)
+
+
+def choose_training(reach,variation,knee_gap,condition,posture,has_contacts):
+    """Choose only the drills related to the user's observed features."""
+    candidates=[]
+    def add(priority,**drill):
+        candidates.append((priority,drill))
+    if reach is not None and reach>=.6:
+        add(100,title="接地・足を戻す",observation="接地候補の多くで足が腰より前に見えます。",
+            cue="足を前へ伸ばしすぎず、自然に腰の近くへ戻そう。",
+            muscles="お尻・もも裏・ふくらはぎ",
+            drill="Aマーチ → 小さな足踏みラン",
+            how="膝を軽く上げ、反対の腕を前へ。上げた足を地面にゆっくり戻し、軽いランへつなげます。",
+            amount="10mのAマーチを2本、10mの軽いランを2本。間は歩いて休憩。",
+            strength="仰向けのヒップリフトを8回程度。",
+            check="横から撮り、着地候補で足首と腰の位置を見比べる。")
+    if knee_gap is not None and abs(knee_gap)>=15:
+        side="右" if knee_gap>0 else "左"
+        add(90,title="左右の脚の動き",observation=f"{side}膝の曲げ伸ばしの幅が反対側より小さく映っています。",
+            cue="左右同じリズムで、力まず脚を運ぼう。",
+            muscles="股関節周り・もも裏・もも前",
+            drill="その場の左右交互マーチ",
+            how="右膝と左腕、左膝と右腕をゆっくり交互に前へ。動きは無理に大きくしません。",
+            amount="左右10回ずつを1〜2セット。休憩してから軽いラン10m。",
+            strength="壁に手を添えて片脚で立ち、左右10秒ずつ。",
+            check="反対側から撮影しても、同じ脚に差が映るか確認。")
+    if variation is not None and variation>.25 and condition!="accel":
+        add(80,title="脚の切り替え・リズム",observation="接地候補の間隔にばらつきが見られます。",
+            cue="急いで脚を回すより、足音と腕振りをそろえよう。",
+            muscles="股関節を曲げる筋肉・もも裏・ふくらはぎ",
+            drill="Aスキップ → リズムラン",
+            how="小さく弾みながら膝と反対の腕を動かし、一定のリズムで軽く走り出します。",
+            amount="10mの軽いスキップを2本、10mのリズムランを2本。",
+            strength="その場の軽いマーチを左右10回ずつ。",
+            check="同じ速度で撮影し、左右の足音の間隔を聞き比べる。")
+    if posture.get("label")=="上体が後ろに傾き気味":
+        add(75,title="上体・姿勢",observation=posture["message"],
+            cue="胸を反らせすぎず、頭から腰を自然に伸ばそう。",
+            muscles="体幹・お尻・肩周り",
+            drill="壁マーチ → 歩きからラン",
+            how="壁に両手を軽く置き、足を交互に小さく持ち上げる。壁から離れて自然に歩き、軽く走ります。",
+            amount="壁マーチ左右5回、歩きからラン10mを2本。",
+            strength="四つんばいで反対の腕と脚をゆっくり伸ばす（左右5回）。",
+            check="前へ倒しすぎず、肩が腰より後ろへ反らないか確認。")
+    if condition=="accel" and not candidates:
+        add(65,title="加速のつなぎ",observation="加速区間として撮影されています。",
+            cue="出だしから一歩ずつテンポを上げる意識。",
+            muscles="お尻・もも前・ふくらはぎ",
+            drill="歩き → 軽い加速",
+            how="歩いて腕を前後に振り、自然に速歩からランへ移ります。腰だけを折らないようにします。",
+            amount="15mを2本。歩いて戻り、十分休憩。",
+            strength="椅子からゆっくり立ち座りを8回程度。",
+            check="急に体を起こさず、腕と脚のテンポを自然に上げられるか。")
+    if not candidates and has_contacts:
+        add(50,title="接地リズムの維持",observation="今回の映像から優先する大きな動きの差は特定できませんでした。",
+            cue="今のリズムを保ち、肩に力を入れずに走ろう。",
+            muscles="ふくらはぎ・お尻・体幹",
+            drill="アンクリング → 軽いラン",
+            how="小さな足踏みで足首を自然に使い、軽い短距離走につなげます。",
+            amount="10mを2本。間は歩いて戻ります。",
+            strength="壁に手を添え、両足でかかとをゆっくり上げ下げ（8回程度）。",
+            check="足音と腕振りが安定するか、同じ角度から撮影して確認。")
+    if not candidates:
+        add(10,title="まずは走りの基本を確認",observation="映像から特定の改善点を判断する情報が不足しています。一般的な練習を提案します。",
+            cue="無理に速く脚を回さず、左右をそろえよう。",
+            muscles="股関節周り・もも裏・お尻",
+            drill="ゆっくりAマーチ",
+            how="膝と反対側の腕を動かし、ゆっくり足を交互に戻します。",
+            amount="左右10回、10mの軽いランを1〜2本。",
+            strength="無理のない範囲でヒップリフトを8回程度。",
+            check="次は全身が真横から映る動画で接地とリズムを確認。")
+    candidates.sort(key=lambda item:-item[0])
+    return [drill for priority,drill in candidates[:2]]
 
 
 def posture_feedback(samples, side_view, condition):
@@ -705,25 +762,50 @@ def directional_steps(feet,positions,hz,min_intervals=3):
 
 
 def background_shift(previous, current, mask):
-    """Estimate camera translation using background features only."""
-    corners = cv2.goodFeaturesToTrack(previous, maxCorners=100, qualityLevel=.015,
-                                      minDistance=7, mask=mask)
-    if corners is None or len(corners)<12:
+    """Estimate local camera movement from stationary scene features."""
+    def fit(before,after):
+        if len(before)<12:
+            return None
+        transform,inliers=cv2.estimateAffinePartial2D(before,after,method=cv2.RANSAC,
+                                                     ransacReprojThreshold=2.5)
+        if transform is None or inliers is None or inliers.sum()<12 or inliers.mean()<.55:
+            return None
+        if abs(transform[0,0]-1)>.09 or abs(transform[0,1])>.09:
+            return None
+        anchor=np.array([previous.shape[1]*.5,previous.shape[0]*.65])
+        shift=transform[:,:2]@anchor+transform[:,2]-anchor
+        return shift if np.linalg.norm(shift)<previous.shape[1]*.35 else None
+
+    corners=cv2.goodFeaturesToTrack(previous,maxCorners=180,qualityLevel=.008,
+                                    minDistance=7,mask=mask)
+    if corners is not None and len(corners)>=12:
+        moved,status,_=cv2.calcOpticalFlowPyrLK(previous,current,corners,None,
+                                              winSize=(41,41),maxLevel=4)
+        if moved is not None and status is not None:
+            back,back_status,_=cv2.calcOpticalFlowPyrLK(current,previous,moved,None,
+                                                     winSize=(41,41),maxLevel=4)
+            if back is not None and back_status is not None:
+                good=(status.ravel()==1)&(back_status.ravel()==1)&(
+                    np.linalg.norm(corners.reshape(-1,2)-back.reshape(-1,2),axis=1)<2.0)
+                shift=fit(corners[good].reshape(-1,2),moved[good].reshape(-1,2))
+                if shift is not None:
+                    return shift
+    # Large pans can exceed optical flow's search radius. Match binary features instead.
+    orb=cv2.ORB_create(nfeatures=400,fastThreshold=10)
+    kp1,desc1=orb.detectAndCompute(previous,mask)
+    kp2,desc2=orb.detectAndCompute(current,None)
+    if desc1 is None or desc2 is None:
         return None
-    moved, status, _ = cv2.calcOpticalFlowPyrLK(previous,current,corners,None)
-    if moved is None or status is None:
+    matcher=cv2.BFMatcher(cv2.NORM_HAMMING)
+    matches=[]
+    for pair in matcher.knnMatch(desc1,desc2,k=2):
+        if len(pair)==2 and pair[0].distance<.78*pair[1].distance:
+            matches.append(pair[0])
+    if len(matches)<12:
         return None
-    good = status.ravel()==1
-    before, after = corners[good].reshape(-1,2), moved[good].reshape(-1,2)
-    if len(before)<12:
-        return None
-    transform,inliers = cv2.estimateAffinePartial2D(before,after,method=cv2.RANSAC,
-                                                  ransacReprojThreshold=1.5)
-    if transform is None or inliers is None or inliers.sum()<12 or inliers.mean()<.65:
-        return None
-    if abs(transform[0,0]-1)>.018 or abs(transform[0,1])>.018:
-        return None
-    return transform[:2,2]
+    before=np.asarray([kp1[m.queryIdx].pt for m in matches],np.float32)
+    after=np.asarray([kp2[m.trainIdx].pt for m in matches],np.float32)
+    return fit(before,after)
 
 
 def pose_metres_per_pixel(world, xy):
