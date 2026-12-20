@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
-from natural_side import find_cycle, render_cycle, seamless_track, scroll_track
+from natural_side import build_cycle, seamless_track, track_scroller
 from photo_side import repair_background
 from race_view import MAX_RUNNERS, union_boxes
 from side_view import SIZE
@@ -67,8 +67,7 @@ def _generate_group(source,destination,paths,progress,hint,cache,quality):
     output_fps=30 if quality=='fast' else 60
     for i,path in enumerate(paths):
         try:
-            first,last,fps,_=find_cycle(source,path,lambda p,i=i:progress((i+p/100)/len(paths)*56),hint,quality)
-            frames,speed=render_cycle(source,path,first,last,fps,output_fps)
+            first,last,fps,_,frames,speed=build_cycle(source,path,lambda p,i=i:progress((i+p/100)/len(paths)*56),hint,quality)
             filename=cache/f'runner-{i}.npy'
             np.save(filename,np.asarray(frames,dtype=np.uint8))
             del frames
@@ -91,13 +90,14 @@ def _generate_group(source,destination,paths,progress,hint,cache,quality):
     background=repair_background(source,reference,original,mask,union_boxes(paths))
     foot=float(np.median([path[reference,1]+path[reference,3] for path in paths]))
     tile=seamless_track(background,foot)
+    scroller=track_scroller(tile)
     xout,ground,scale=group_positions(paths,reference)
     depth_order=np.argsort(ground)
     speed=float(np.median([c[3] for c in cycles]))*float(np.median(scale))
     n=round(count*output_fps/fps)
     with video_encoder(destination,source,output_fps,quality) as write:
             for i in range(n):
-                frame=scroll_track(tile,speed*i/output_fps)
+                frame=scroller(speed*i/output_fps)
                 source_index=min(count-1,i*fps/output_fps)
                 left=int(source_index)
                 right=min(count-1,left+1)

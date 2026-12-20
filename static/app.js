@@ -37,12 +37,31 @@
     if(busy)return;
     if(scope()==='one'){selected.clear();selected.add(index);}
     else if(selected.has(index))selected.delete(index);else selected.add(index);
+    if(Math.abs(video.currentTime-candidates[index].time)>.16){video.pause();video.currentTime=candidates[index].time;}
     message(selected.size?`${selected.size}人を選択しました。動画を生成できます。`:'映像の選手をタップしてください。');update();
+  }
+  function tagPositions(){
+    const radius=17*canvas.width/Math.max(canvas.clientWidth,1),placed=[];
+    return candidates.map(person=>{
+      const [x,y,w,h]=person.box;
+      const head=person.skeleton?.[0];
+      const baseX=head&&head[2]>.4?head[0]:x+w/2;
+      const baseY=Math.max(radius,y-radius*.7);
+      let cx=Math.max(radius,Math.min(canvas.width-radius,baseX)),cy=baseY;
+      const offsets=[[0,0],[-1,0],[1,0],[0,-1],[0,1],[-1,1],[1,1],[-2,0],[2,0],[0,2],[-2,1],[2,1],[0,3]];
+      for(const [dx,dy] of offsets){
+        const px=Math.max(radius,Math.min(canvas.width-radius,baseX+dx*2.4*radius));
+        const py=Math.max(radius,Math.min(canvas.height-radius,baseY+dy*2.4*radius));
+        if(!placed.some(tag=>(tag.x-px)**2+(tag.y-py)**2<(2.3*radius)**2)){cx=px;cy=py;break;}
+      }
+      const tag={x:cx,y:cy,radius,headX:baseX,headY:head?.[1]??y};placed.push(tag);return tag;
+    });
   }
   function draw(){
     ctx.clearRect(0,0,canvas.width,canvas.height);
     if(!video.videoWidth)return;
     const ratio=canvas.width/Math.max(canvas.clientWidth,1);
+    const tags=tagPositions();
     for(let i=0;i<candidates.length;i++){
       const person=candidates[i];
       if(Math.abs(video.currentTime-person.time)>.16)continue;
@@ -54,9 +73,11 @@
         for(const index of [0,11,12,13,14,15,16,23,24,25,26,27,28]){const joint=joints[index];if(!joint||joint[2]<.30)continue;ctx.beginPath();ctx.arc(joint[0],joint[1],(active?3.3:2.5)*ratio,0,Math.PI*2);ctx.fill();}
         if(active){ctx.setLineDash([5*ratio,4*ratio]);ctx.lineWidth=1.2*ratio;ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);}
       }else{ctx.strokeRect(x,y,w,h);}
-      const radius=13*ratio,centerX=x+w/2,centerY=Math.max(radius,y-radius*.7);
-      ctx.beginPath();ctx.arc(centerX,centerY,radius,0,Math.PI*2);ctx.fill();
-      ctx.fillStyle='#102c32';ctx.font=`bold ${14*ratio}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),centerX,centerY);
+      const tag=tags[i],radius=tag.radius;
+      ctx.strokeStyle=colors[i];ctx.lineWidth=2*ratio;ctx.beginPath();ctx.moveTo(tag.x,tag.y);ctx.lineTo(tag.headX,tag.headY);ctx.stroke();
+      ctx.fillStyle=active?colors[i]:'#102c32';ctx.beginPath();ctx.arc(tag.x,tag.y,radius,0,Math.PI*2);ctx.fill();
+      ctx.strokeStyle=colors[i];ctx.lineWidth=3*ratio;ctx.stroke();
+      ctx.fillStyle=active?'#102c32':'#fff';ctx.font=`bold ${16*ratio}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),tag.x,tag.y);
     }
     if(drawing&&drawing.box){ctx.strokeStyle='#ffe578';ctx.lineWidth=3*ratio;ctx.strokeRect(...drawing.box);}
   }
@@ -87,6 +108,7 @@
   async function detectPeople(thorough=false){
     if(!file||video.readyState<2||busy||detecting)return;
     video.pause();manual=false;detecting=true;const serial=++sequence;const at=video.currentTime;
+    const keep=thorough?chosen().filter(person=>Math.abs(person.time-at)<.16):[];
     resetCandidates();$('videoHint').textContent='この場面に映る選手を探しています…';message('選手を自動検出中…');update();
     try{
       const image=document.createElement('canvas');const ratio=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight));
@@ -100,6 +122,11 @@
       const sx=video.videoWidth/data.width,sy=video.videoHeight/data.height;
       candidates=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),skeleton:person.skeleton?.map(([x,y,visibility])=>[x*sx,y*sy,visibility]),time:at}));
       reference=at;
+      for(const old of keep){
+        let best=-1,score=.35;
+        candidates.forEach((person,index)=>{const a=old.box,b=person.box;const overlap=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));const iou=overlap/Math.max(1,a[2]*a[3]+b[2]*b[3]-overlap);if(iou>score){score=iou;best=index;}});
+        if(best>=0)selected.add(best);
+      }
       if(candidates.length===1)selected.add(0);
       $('videoHint').textContent=candidates.length?`${candidates.length}人を検出しました。骨格線の番号をタップして選びます。`:'選手が見つかりません。別の場面で再検出するか、手動で囲んでください。';
       message(candidates.length?'選手をタップして生成対象を選びます。':'手動で選手を囲むこともできます。');
@@ -122,9 +149,9 @@
       if(candidates.length>=8){message('選手は8人までです。再検出または選択解除後に指定してください。',true);return;}
       candidates.push({box,time:video.currentTime});reference=video.currentTime;toggle(candidates.length-1);return;
     }
-    const radius=13*canvas.width/Math.max(canvas.clientWidth,1);
-    const hits=candidates.map((person,i)=>({person,i})).filter(({person})=>{const [x,y,w,h]=person.box;const cx=x+w/2,cy=Math.max(radius,y-radius*.7);const tag=(p[0]-cx)**2+(p[1]-cy)**2<=(radius*1.4)**2;return Math.abs(video.currentTime-person.time)<.16&&(tag||(p[0]>=x&&p[0]<=x+w&&p[1]>=y&&p[1]<=y+h));});
-    if(hits.length){hits.sort((a,b)=>a.person.box[2]*a.person.box[3]-b.person.box[2]*b.person.box[3]);toggle(hits[0].i);}
+    const tags=tagPositions();
+    const hits=candidates.map((person,i)=>{const tag=tags[i];const [x,y,w,h]=person.box;const distance=(p[0]-tag.x)**2+(p[1]-tag.y)**2;const tagHit=distance<=(tag.radius*1.45)**2;const joints=person.skeleton?.filter(j=>j[2]>.3)||[];const bodyDistance=joints.length?Math.min(...joints.map(j=>(p[0]-j[0])**2+(p[1]-j[1])**2)):(p[0]-x-w/2)**2+(p[1]-y-h/2)**2;return {person,i,tagHit,distance,bodyDistance,inside:p[0]>=x&&p[0]<=x+w&&p[1]>=y&&p[1]<=y+h};}).filter(hit=>Math.abs(video.currentTime-hit.person.time)<.16&&(hit.tagHit||hit.inside));
+    if(hits.length){hits.sort((a,b)=>Number(b.tagHit)-Number(a.tagHit)||(a.tagHit?a.distance-b.distance:a.bodyDistance-b.bodyDistance));toggle(hits[0].i);}
     else message('選手の枠をタップするか、この場面を検出してください。');
   });
   canvas.addEventListener('pointercancel',()=>{drawing=null;draw();});
