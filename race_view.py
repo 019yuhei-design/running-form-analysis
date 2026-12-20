@@ -36,17 +36,24 @@ def group_reframe(frame,box,fraction=.72,size=(960,540)):
                           flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,borderValue=(20,20,20))
 
 
-def track_athlete(source,anchors,count,progress=lambda _:None):
+def track_athlete(source,anchors,count,progress=lambda _:None,window=None,fast=True):
     """Track independently in both directions from explicit manual positions."""
+    first,last=window or (0,count)
+    local={i:box for i,box in anchors.items() if first<=i<last}
+    if not local:
+        nearest=min(anchors,key=lambda i:abs(i-(first+last)/2))
+        local={nearest:anchors[nearest]}
+        first=min(first,nearest);last=max(last,nearest+1)
+    anchors=local
     starts=sorted(anchors)
     result={i:tuple(box) for i,box in anchors.items()}
     cap=cv2.VideoCapture(str(source))
     fps=cap.get(cv2.CAP_PROP_FPS) or 30
-    stride=max(1,round(fps/15))
+    stride=max(1,round(fps/(15 if fast else 20)))
     try:
         for k,start in enumerate(starts):
-            previous=starts[k-1] if k else -1
-            following=starts[k+1] if k+1<len(starts) else count
+            previous=starts[k-1] if k else first-1
+            following=starts[k+1] if k+1<len(starts) else last
             # Each interval is tracked from both ends. Manual references always win.
             for direction,stop in ((1,following),(-1,previous)):
                 cap.set(cv2.CAP_PROP_POS_FRAMES,start)
@@ -54,12 +61,15 @@ def track_athlete(source,anchors,count,progress=lambda _:None):
                 if not ok:
                     continue
                 h,w=frame.shape[:2]
-                scale=min(1,640/w)
+                scale=min(1,(480 if fast else 640)/w)
                 shape=(round(w*scale),round(h*scale))
-                params=cv2.TrackerCSRT_Params()
-                params.admm_iterations=2
-                params.number_of_scales=17
-                tracker=cv2.TrackerCSRT_create(params)
+                if fast:
+                    tracker=cv2.TrackerKCF_create()
+                else:
+                    params=cv2.TrackerCSRT_Params()
+                    params.admm_iterations=2
+                    params.number_of_scales=17
+                    tracker=cv2.TrackerCSRT_create(params)
                 initial=tuple(round(v*scale) for v in anchors[start])
                 if initial[2]<2 or initial[3]<2:
                     continue
@@ -87,7 +97,7 @@ def track_athlete(source,anchors,count,progress=lambda _:None):
                         else:
                             result[i]=tuple(converted)
                     if len(result)%10==0:
-                        progress(min(1,len(result)/max(1,count)))
+                        progress(min(1,len(result)*stride/max(1,last-first)))
     finally:
         cap.release()
     progress(1)

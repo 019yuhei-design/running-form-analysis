@@ -13,6 +13,7 @@ from natural_side import find_cycle, render_cycle, seamless_track, scroll_track
 from photo_side import repair_background
 from race_view import MAX_RUNNERS, union_boxes
 from side_view import SIZE
+from web_encoder import video_encoder
 
 
 def group_positions(paths,reference):
@@ -40,26 +41,34 @@ def place_runner(frame,rgba,x,ground,scale):
     source_scale=rgba.shape[1]/512
     render_scale=scale/source_scale
     matrix=np.float32([[render_scale,0,x-256*scale],[0,render_scale,ground-440*scale]])
-    warped=cv2.warpAffine(rgba,matrix,SIZE,flags=cv2.INTER_LINEAR)
+    sx,sy,sw,sh=cv2.boundingRect((rgba[:,:,3]>3).astype(np.uint8))
+    if not sw or not sh:return
+    left=max(0,int(sx*render_scale+matrix[0,2])-2); top=max(0,int(sy*render_scale+matrix[1,2])-2)
+    right=min(SIZE[0],int((sx+sw)*render_scale+matrix[0,2])+3); bottom=min(SIZE[1],int((sy+sh)*render_scale+matrix[1,2])+3)
+    if right<=left or bottom<=top:return
+    matrix[:,2]-=[left,top]
+    warped=cv2.warpAffine(rgba,matrix,(right-left,bottom-top),flags=cv2.INTER_LINEAR)
     alpha=np.clip(warped[:,:,3:4]/255,0,1)
-    frame[:]=np.clip(frame*(1-alpha)+warped[:,:,:3],0,255).astype(np.uint8)
+    area=frame[top:bottom,left:right]
+    area[:]=np.clip(area*(1-alpha)+warped[:,:,:3],0,255).astype(np.uint8)
 
 
-def generate_group_natural(source,destination,paths,progress=lambda _:None,hint=None):
+def generate_group_natural(source,destination,paths,progress=lambda _:None,hint=None,quality='fast'):
     with tempfile.TemporaryDirectory() as cache:
-        return _generate_group(source,destination,paths,progress,hint,Path(cache))
+        return _generate_group(source,destination,paths,progress,hint,Path(cache),quality)
 
 
-def _generate_group(source,destination,paths,progress,hint,cache):
+def _generate_group(source,destination,paths,progress,hint,cache,quality):
     if not 2<=len(paths)<=MAX_RUNNERS:
         raise ValueError('2～8人の選手を指定してください。')
     count=min(len(path) for path in paths)
     paths=[np.asarray(path[:count],dtype=float) for path in paths]
     cycles=[]
+    output_fps=30 if quality=='fast' else 60
     for i,path in enumerate(paths):
         try:
-            first,last,fps,_=find_cycle(source,path,lambda p,i=i:progress((i+p/100)/len(paths)*56),hint)
-            frames,speed=render_cycle(source,path,first,last,fps)
+            first,last,fps,_=find_cycle(source,path,lambda p,i=i:progress((i+p/100)/len(paths)*56),hint,quality)
+            frames,speed=render_cycle(source,path,first,last,fps,output_fps)
             filename=cache/f'runner-{i}.npy'
             np.save(filename,np.asarray(frames,dtype=np.uint8))
             del frames
@@ -85,14 +94,8 @@ def _generate_group(source,destination,paths,progress,hint,cache):
     xout,ground,scale=group_positions(paths,reference)
     depth_order=np.argsort(ground)
     speed=float(np.median([c[3] for c in cycles]))*float(np.median(scale))
-    output_fps=60
     n=round(count*output_fps/fps)
-    with tempfile.TemporaryDirectory() as folder:
-        temporary=str(Path(folder)/'race.mp4')
-        writer=cv2.VideoWriter(temporary,cv2.VideoWriter_fourcc(*'mp4v'),output_fps,SIZE)
-        if not writer.isOpened():
-            raise RuntimeError('MP4を作成できませんでした。')
-        try:
+    with video_encoder(destination,source,output_fps,quality) as write:
             for i in range(n):
                 frame=scroll_track(tile,speed*i/output_fps)
                 source_index=min(count-1,i*fps/output_fps)
@@ -108,18 +111,8 @@ def _generate_group(source,destination,paths,progress,hint,cache):
                     place_runner(frame,rgba,x,ground[k],s)
                 cv2.putText(frame,f'AI RACE SIDE VIEW / {len(paths)} RUNNERS',(22,32),
                             cv2.FONT_HERSHEY_SIMPLEX,.55,(245,245,245),2,cv2.LINE_AA)
-                writer.write(frame)
+                write(frame)
                 if i%5==0:
                     progress(56+42*(i+1)/n)
-        finally:
-            writer.release()
-        if shutil.which('ffmpeg'):
-            result=subprocess.run(['ffmpeg','-y','-loglevel','error','-i',temporary,'-i',str(source),
-                '-map','0:v:0','-map','1:a:0?','-c:v','libx264','-pix_fmt','yuv420p','-crf','19',
-                '-c:a','aac','-movflags','+faststart',str(destination)],capture_output=True)
-            if result.returncode:
-                raise RuntimeError(result.stderr.decode(errors='replace'))
-        else:
-            shutil.copyfile(temporary,destination)
     progress(100)
     return len(cycles)

@@ -16,7 +16,7 @@
   <main>
     <section class="intro">
       <div><h1>選手を、真横から追う。</h1><p>陸上の練習・レース動画を、中継のような横追尾映像へ。</p></div>
-      <span class="format">最大8人 · 60fps</span>
+      <span class="format">最大8人 · 選手自動検出</span>
     </section>
     <div class="workspace">
       <section class="panel video-panel" aria-labelledby="video-title">
@@ -27,16 +27,18 @@
           <canvas id="overlay" hidden aria-label="選手の全身を囲む"></canvas>
         </div>
         <div class="transport"><button class="transport-button" id="play" type="button" disabled aria-label="再生">▶</button><input id="timeline" type="range" min="0" max="1" value="0" step=".01" disabled aria-label="再生位置"><span id="time">0:00 / 0:00</span></div>
-        <p class="hint" id="videoHint">動画を選択すると、ここで選手を指定できます。</p>
+        <div class="detect-actions"><button id="detect" class="secondary" type="button" disabled>この場面の選手を検出</button><button id="more" class="text-button" type="button" disabled>もっと検出</button><button id="manual" class="text-button" type="button" disabled>手動で囲む</button></div>
+        <p class="hint" id="videoHint">動画を選ぶと、真ん中の場面にある選手を自動で検出します。</p>
       </section>
       <section class="panel settings" aria-labelledby="settings-title">
         <h2 id="settings-title">選手と生成方法</h2>
-        <div class="label-row"><label>選手を指定</label><span id="count" class="muted">0 / 8人</span></div>
+        <div class="label-row"><label>出力する選手</label><span id="count" class="muted">0人選択</span></div>
         <div id="runners" class="runners" aria-label="選手を選択"></div>
-        <p class="hint">番号を選んで、動画内の選手の全身を指やマウスで囲みます。</p>
-        <div class="selection-actions"><button type="button" id="next" class="secondary" disabled>次の選手を指定</button><button type="button" id="clear" class="text-button" disabled>指定を解除</button></div>
-        <fieldset class="fieldset"><legend>出力対象</legend><label class="choice"><input type="radio" name="scope" value="all" checked><span>登録した全員</span></label><label class="choice"><input type="radio" name="scope" value="one"><span id="oneLabel">選手1だけ</span></label></fieldset>
-        <fieldset class="fieldset"><legend>映像の種類</legend><label class="choice mode"><input type="radio" name="mode" value="natural" checked><span><strong>真横ビュー生成</strong><small>実写の走りを横向きに合成・60fps</small></span></label><label class="choice mode"><input type="radio" name="mode" value="broadcast"><span><strong>実写追尾</strong><small>元の映像を選手に合わせて補正</small></span></label></fieldset>
+        <p class="hint">映像の選手、または番号をタップするだけで選択できます。</p>
+        <div class="selection-actions"><button type="button" id="all" class="secondary" disabled>全員を選択</button><button type="button" id="clear" class="text-button" disabled>選択を解除</button></div>
+        <fieldset class="fieldset compact"><legend>選択方法</legend><label class="choice"><input type="radio" name="scope" value="one" checked><span>1人だけ</span></label><label class="choice"><input type="radio" name="scope" value="multi"><span>複数人</span></label></fieldset>
+        <fieldset class="fieldset"><legend>映像の種類</legend><label class="choice mode"><input type="radio" name="mode" value="natural" checked><span><strong>真横ビュー生成</strong><small>実写の走りを横向きに合成</small></span></label><label class="choice mode"><input type="radio" name="mode" value="broadcast"><span><strong>実写追尾</strong><small>元の映像を選手に合わせて補正</small></span></label></fieldset>
+        <fieldset class="fieldset compact"><legend>生成速度</legend><label class="choice mode"><input type="radio" name="quality" value="fast" checked><span><strong>軽量</strong><small>30fps・推奨</small></span></label><label class="choice mode"><input type="radio" name="quality" value="smooth"><span><strong>なめらか</strong><small>60fps・時間がかかる</small></span></label></fieldset>
         <button type="button" id="generate" class="primary" disabled>動画を生成する <span aria-hidden="true">→</span></button>
         <p id="message" class="message" aria-live="polite">最初に動画を選択してください。</p>
         <div id="progressBox" class="progress-box" hidden><div class="progress-info"><span id="stageLabel">準備中</span><span id="percent">0%</span></div><progress id="progress" max="100" value="0"></progress></div>
@@ -47,7 +49,7 @@
       <video id="resultVideo" controls playsinline></video>
       <p id="resultNote" class="hint"></p>
     </section>
-    <section id="instructions" class="howto"><h2>使い方</h2><ol><li><strong>動画を選ぶ</strong><span>選手が映っている練習・レース動画を開きます。</span></li><li><strong>選手を指定する</strong><span>横向きに映る位置で全身を囲みます。複数の時点で指定すると追跡を補助できます。</span></li><li><strong>動画を生成する</strong><span>選んだ1人だけ、または登録した全員の映像を作成できます。</span></li></ol><p class="footnote">真横ビューは実写の短い走行区間を繰り返して合成する機能です。映像全体の正確な動作を分析する場合は元動画をご確認ください。動画は処理用の一時ファイルとして扱われます。</p></section>
+    <section id="instructions" class="howto"><h2>使い方</h2><ol><li><strong>動画を選ぶ</strong><span>選手が映っている練習・レース動画を開きます。</span></li><li><strong>選手をタップする</strong><span>横向きの場面で選手を検出し、映像内の対象をタップします。</span></li><li><strong>動画を生成する</strong><span>選択した1人または複数人の映像を作成できます。</span></li></ol><p class="footnote">真横ビューは実写の短い走行区間を繰り返して合成する機能です。軽量モードでは選択した場面を中心に処理します。分析するときは元動画も確認してください。動画は処理用の一時ファイルとして扱われます。</p></section>
   </main>
   <footer>RunView</footer>
   <script src="{{ url_for('static',filename='app.js') }}" defer></script>

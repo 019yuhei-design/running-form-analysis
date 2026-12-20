@@ -9,6 +9,7 @@ import tempfile
 import time
 
 import cv2
+import numpy as np
 from flask import Flask, jsonify, render_template, request, send_file, abort
 from race_view import MAX_RUNNERS, track_athlete
 from video_core import interpolate, export_broadcast
@@ -23,6 +24,7 @@ ALLOWED={'.mp4','.mov','.m4v','.avi','.mkv','.webm'}
 TTL=60*60*2
 MAX_ACTIVE=4
 lock=Lock()
+detect_lock=Lock()
 uploads={}
 jobs={}
 executor=ThreadPoolExecutor(max_workers=1)
@@ -60,6 +62,34 @@ def health():
 @app.errorhandler(413)
 def too_large(_):
     return jsonify(error='動画は120MB以下にしてください。'),413
+
+
+@app.post('/api/detect')
+def detect():
+    image=request.files.get('frame')
+    if not image:
+        return jsonify(error='動画の場面を取得できませんでした。'),400
+    data=image.read(3*1024*1024+1)
+    if len(data)>3*1024*1024:
+        return jsonify(error='画像が大きすぎます。'),400
+    frame=cv2.imdecode(np.frombuffer(data,dtype=np.uint8),cv2.IMREAD_COLOR)
+    if frame is None or max(frame.shape[:2])>1600:
+        return jsonify(error='画像を読み込めませんでした。'),400
+    with lock:
+        if any(job['state']=='processing' for job in jobs.values()):
+            return jsonify(error='動画を生成中です。少し待って再検出するか、手動で選択してください。'),429
+    if not detect_lock.acquire(blocking=False):
+        return jsonify(error='選手の検出中です。少し待ってから再試行してください。'),429
+    try:
+        # The still image is processed in memory and never retained.
+        from people import detect_people
+        people=detect_people(frame,MAX_RUNNERS,request.form.get('thorough')=='1')
+        return jsonify(people=people,width=frame.shape[1],height=frame.shape[0])
+    except Exception:
+        app.logger.exception('Person detection failed')
+        return jsonify(error='選手を検出できませんでした。手動指定も利用できます。'),500
+    finally:
+        detect_lock.release()
 
 
 @app.post('/api/upload')
@@ -126,27 +156,34 @@ def update_job(key,**fields):
             jobs[key].update(fields)
 
 
-def run_job(key,item,anchors,mode,reference):
+def run_job(key,item,anchors,mode,reference,quality):
     try:
         update_job(key,state='processing',stage='選手を追跡中')
         paths=[]
+        window=None
+        if mode=='natural' and quality=='fast':
+            radius=round(item['fps']*2)
+            window=(max(0,reference-radius),min(item['count'],reference+radius+1))
+        expected=(window[1]-window[0]) if window else item['count']
         for i,runner in enumerate(anchors):
             found=track_athlete(item['source'],runner,item['count'],
-                lambda fraction,i=i:update_job(key,progress=round((i+fraction)/len(anchors)*35)))
-            if len(found)<max(2,item['count']*.20):
+                lambda fraction,i=i:update_job(key,progress=round((i+fraction)/len(anchors)*35)),window,quality=='fast')
+            if len(found)<max(2,expected*.18) and quality=='fast':
+                found=track_athlete(item['source'],runner,item['count'],lambda _:None,window,False)
+            if len(found)<max(2,expected*.18):
                 raise ValueError(f'選手 {i+1} を十分に追跡できませんでした。別の時点でも囲んで再試行してください。')
             paths.append(interpolate(found,item['count']))
         update_job(key,stage='動画を生成中',progress=35)
         destination=item['folder']/(key+'.mp4')
         progress=lambda value:update_job(key,progress=min(99,round(35+value*.64)))
         if mode=='broadcast':
-            export_broadcast(item['source'],destination,paths,progress)
+            export_broadcast(item['source'],destination,paths,progress,quality)
         elif len(paths)==1:
             from natural_side import generate_natural
-            generate_natural(item['source'],destination,paths[0],progress,reference)
+            generate_natural(item['source'],destination,paths[0],progress,reference,quality)
         else:
             from group_natural import generate_group_natural
-            generate_group_natural(item['source'],destination,paths,progress,reference)
+            generate_group_natural(item['source'],destination,paths,progress,reference,quality)
         update_job(key,state='done',stage='完成',progress=100,result=destination)
     except Exception as error:
         app.logger.exception('RunView generation failed')
@@ -172,6 +209,9 @@ def generate():
         mode=data.get('mode','natural')
         if mode not in ('natural','broadcast'):
             raise ValueError('出力モードを選んでください。')
+        quality=data.get('quality','fast')
+        if quality not in ('fast','smooth'):
+            raise ValueError('画質を選んでください。')
         reference=min(item['count']-1,max(0,int(data.get('reference',0))))
     except (ValueError,TypeError,KeyError,OverflowError) as error:
         return jsonify(error=str(error) or '指定内容を確認してください。'),400
@@ -184,7 +224,7 @@ def generate():
         item['active']=True
         item['touched']=time.time()
         jobs[key]={'state':'queued','progress':0,'stage':'処理待ち','upload':token}
-    executor.submit(run_job,key,item,anchors,mode,reference)
+    executor.submit(run_job,key,item,anchors,mode,reference,quality)
     return jsonify(job=key)
 
 

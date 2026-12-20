@@ -1,177 +1,174 @@
 (() => {
   'use strict';
-  const byId = id => document.getElementById(id);
-  const video = byId('sourceVideo');
-  const canvas = byId('overlay');
-  const ctx = canvas.getContext('2d');
-  const slider = byId('timeline');
-  const runnerColors = ['#65ffd6','#ffaa42','#7fbaff','#ef9afa','#cbef72','#ff939d','#ffe578','#aaa8ff'];
-  const runners = Array.from({length:8}, () => new Map());
-  let current = 0, meta = null, uploadToken = null, objectUrl = null, drawing = null, busy = false;
+  const $=id=>document.getElementById(id);
+  const video=$('sourceVideo'),canvas=$('overlay'),ctx=canvas.getContext('2d'),slider=$('timeline');
+  const colors=['#56efbc','#ffaa42','#7fbaff','#ef9afa','#cbef72','#ff939d','#ffe578','#aaa8ff'];
+  let file=null,objectUrl=null,upload=null,candidates=[],selected=new Set(),reference=0;
+  let busy=false,detecting=false,manual=false,drawing=null,sequence=0,initialSeek=false;
 
-  function currentFrame() {
-    return meta ? Math.min(meta.frames-1, Math.max(0, Math.round(video.currentTime*meta.fps))) : 0;
-  }
-  function timeLabel(seconds) {
-    const s = Math.max(0,Math.floor(seconds || 0));
-    return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
-  }
-  function setMessage(text,error=false) {
-    const el=byId('message'); el.textContent=text; el.classList.toggle('error',error);
-  }
-  function chosen() {
-    const scope=document.querySelector('input[name="scope"]:checked').value;
-    return scope==='one' ? (runners[current].size ? [runners[current]] : []) : runners.filter(r=>r.size);
-  }
-  function updateButtons() {
-    byId('generate').disabled=busy||!uploadToken||!chosen().length;
-    byId('file').disabled=busy;
-    byId('next').disabled=busy||!meta||runners.every(r=>r.size);
-    byId('clear').disabled=busy||!runners[current].size;
-    byId('play').disabled=!meta||busy;
-    slider.disabled=!meta||busy;
-    document.querySelectorAll('input[name="scope"],input[name="mode"]').forEach(input=>input.disabled=busy);
-  }
-  function renderRunners() {
-    const container=byId('runners'); container.replaceChildren();
-    runners.forEach((runner,index)=>{
-      const button=document.createElement('button'); button.type='button'; button.className='runner';
-      button.textContent=`選手${index+1}`; button.disabled=busy;
-      button.classList.toggle('active',index===current); button.classList.toggle('marked',runner.size>0);
-      button.setAttribute('aria-pressed',String(index===current));
-      button.addEventListener('click',()=>{current=index;renderRunners();draw();});
-      container.append(button);
+  const scope=()=>document.querySelector('input[name="scope"]:checked').value;
+  const quality=()=>document.querySelector('input[name="quality"]:checked').value;
+  const chosen=()=>candidates.filter((_,i)=>selected.has(i));
+  const timeLabel=value=>{const s=Math.max(0,Math.floor(value||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
+  function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
+  function update(){
+    const ready=!!(file&&video.videoWidth);
+    $('generate').disabled=busy||detecting||!chosen().length;
+    $('file').disabled=busy;
+    $('detect').disabled=busy||detecting||!ready;
+    $('more').disabled=busy||detecting||!ready||candidates.length>=8;
+    $('manual').disabled=busy||!ready;
+    $('play').disabled=busy||!ready;slider.disabled=busy||!ready;
+    $('all').disabled=busy||!candidates.length; $('clear').disabled=busy||!selected.size;
+    document.querySelectorAll('input[name="scope"],input[name="mode"],input[name="quality"]').forEach(node=>node.disabled=busy);
+    $('count').textContent=`${selected.size}人選択`;
+    $('manual').classList.toggle('manual-active',manual);
+    $('manual').textContent=manual?'手動指定中':'手動で囲む';
+    const list=$('runners');list.replaceChildren();
+    candidates.forEach((candidate,i)=>{
+      const button=document.createElement('button');button.type='button';button.className='runner';
+      button.textContent=`選手${i+1}`;button.disabled=busy;button.classList.toggle('active',selected.has(i));
+      button.setAttribute('aria-pressed',String(selected.has(i)));button.addEventListener('click',()=>toggle(i));list.append(button);
     });
-    byId('count').textContent=`${runners.filter(r=>r.size).length} / 8人`;
-    byId('oneLabel').textContent=`選手${current+1}だけ`;
-    updateButtons();
+    draw();
   }
-  function boxAt(runner,frame) {
-    if (runner.has(frame)) return runner.get(frame);
-    let found=null,distance=Infinity;
-    for (const [position,box] of runner) {
-      const delta=Math.abs(position-frame);
-      if (delta<distance) { distance=delta; found=box; }
-    }
-    // Only show a registered reference near the current video position.
-    return distance<=1 ? found : null;
+  function toggle(index){
+    if(busy)return;
+    if(scope()==='one'){selected.clear();selected.add(index);}
+    else if(selected.has(index))selected.delete(index);else selected.add(index);
+    message(selected.size?`${selected.size}人を選択しました。動画を生成できます。`:'映像の選手をタップしてください。');update();
   }
-  function drawBox(box,index,preview=false) {
-    const [x,y,w,h]=box;
-    const scale=canvas.width/Math.max(1,canvas.clientWidth);
-    ctx.strokeStyle=runnerColors[index]; ctx.fillStyle=runnerColors[index];
-    ctx.lineWidth=(index===current?3:2)*scale;
-    ctx.setLineDash(preview?[6*scale,4*scale]:[]);
-    ctx.strokeRect(x,y,w,h); ctx.setLineDash([]);
-    ctx.font=`bold ${Math.max(13,13*scale)}px sans-serif`;
-    const label=String(index+1), labelWidth=ctx.measureText(label).width+12*scale;
-    const labelY=Math.max(0,y-22*scale);
-    ctx.fillRect(x,labelY,labelWidth,21*scale);
-    ctx.fillStyle='#102c32'; ctx.fillText(label,x+6*scale,labelY+15*scale);
-  }
-  function draw() {
+  function draw(){
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    if(!meta)return;
-    const frame=currentFrame();
-    runners.forEach((runner,index)=>{const box=boxAt(runner,frame); if(box)drawBox(box,index);});
-    if(drawing&&drawing.box)drawBox(drawing.box,current,true);
+    if(!video.videoWidth)return;
+    const ratio=canvas.width/Math.max(canvas.clientWidth,1);
+    for(let i=0;i<candidates.length;i++){
+      const person=candidates[i];
+      if(Math.abs(video.currentTime-person.time)>.16)continue;
+      const [x,y,w,h]=person.box,active=selected.has(i);
+      ctx.strokeStyle=colors[i];ctx.fillStyle=colors[i];ctx.lineWidth=(active?3.5:2)*ratio;
+      if(!active)ctx.setLineDash([5*ratio,3*ratio]);
+      ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);
+      if(active){ctx.globalAlpha=.13;ctx.fillRect(x,y,w,h);ctx.globalAlpha=1;}
+      const radius=13*ratio,centerX=x+w/2,centerY=Math.max(radius,y-radius*.7);
+      ctx.beginPath();ctx.arc(centerX,centerY,radius,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#102c32';ctx.font=`bold ${14*ratio}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),centerX,centerY);
+    }
+    if(drawing&&drawing.box){ctx.strokeStyle='#ffe578';ctx.lineWidth=3*ratio;ctx.strokeRect(...drawing.box);}
   }
-  function videoPosition(event) {
-    const rect=canvas.getBoundingClientRect();
-    return [Math.max(0,Math.min(canvas.width,(event.clientX-rect.left)*canvas.width/rect.width)),
-      Math.max(0,Math.min(canvas.height,(event.clientY-rect.top)*canvas.height/rect.height))];
+  function point(event){const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(canvas.width,(event.clientX-r.left)*canvas.width/r.width)),Math.max(0,Math.min(canvas.height,(event.clientY-r.top)*canvas.height/r.height))];}
+  function boxBetween(a,b){return [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1])];}
+  function resetCandidates(){candidates=[];selected.clear();reference=video.currentTime;update();}
+  function initialFrame(){
+    if(!initialSeek)return;initialSeek=false;
+    if(video.duration>.8){video.currentTime=video.duration*.45;return;}
+    detectPeople();
   }
-  function normalizedBox(a,b) {
-    return [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1])];
+  let pendingInitialDetect=false;
+  video.addEventListener('loadedmetadata',()=>{
+    const w=video.videoWidth,h=video.videoHeight;if(!w||!h)return;
+    canvas.width=w;canvas.height=h;$('stage').style.aspectRatio=`${w}/${h}`;
+    canvas.hidden=false;slider.max=video.duration;$('time').textContent=`0:00 / ${timeLabel(video.duration)}`;
+    update();
+  });
+  video.addEventListener('loadeddata',()=>{if(initialSeek){pendingInitialDetect=true;initialFrame();if(video.duration<=.8)pendingInitialDetect=false;}});
+  video.addEventListener('seeked',()=>{draw();if(pendingInitialDetect){pendingInitialDetect=false;detectPeople();}});
+  video.addEventListener('timeupdate',()=>{slider.value=video.currentTime;$('time').textContent=`${timeLabel(video.currentTime)} / ${timeLabel(video.duration)}`;draw();});
+  video.addEventListener('play',()=>{$('play').textContent='Ⅱ';});
+  video.addEventListener('pause',()=>{$('play').textContent='▶';});
+  video.addEventListener('error',()=>{message('この形式をブラウザで再生できません。MP4動画をお試しください。',true);});
+  $('play').addEventListener('click',()=>video.paused?video.play().catch(()=>{}):video.pause());
+  slider.addEventListener('input',()=>{video.pause();video.currentTime=Number(slider.value);});
+
+  async function detectPeople(thorough=false){
+    if(!file||video.readyState<2||busy||detecting)return;
+    video.pause();manual=false;detecting=true;const serial=++sequence;const at=video.currentTime;
+    resetCandidates();$('videoHint').textContent='この場面に映る選手を探しています…';message('選手を自動検出中…');update();
+    try{
+      const image=document.createElement('canvas');const ratio=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight));
+      image.width=Math.round(video.videoWidth*ratio);image.height=Math.round(video.videoHeight*ratio);
+      image.getContext('2d').drawImage(video,0,0,image.width,image.height);
+      const blob=await new Promise(resolve=>image.toBlob(resolve,'image/jpeg',.8));
+      const form=new FormData();form.append('frame',blob,'frame.jpg');if(thorough===true)form.append('thorough','1');
+      const response=await fetch('/api/detect',{method:'POST',body:form});const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'選手を検出できませんでした。');
+      if(serial!==sequence)return;
+      const sx=video.videoWidth/data.width,sy=video.videoHeight/data.height;
+      candidates=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),time:at}));
+      reference=at;
+      if(candidates.length===1)selected.add(0);
+      $('videoHint').textContent=candidates.length?`${candidates.length}人を検出しました。番号や映像の選手をタップしてください。`:'選手が見つかりません。別の場面で再検出するか、手動で囲んでください。';
+      message(candidates.length?'選手をタップして生成対象を選びます。':'手動で選手を囲むこともできます。');
+    }catch(error){if(serial===sequence){message(error.message,true);$('videoHint').textContent='別の場面で再検出するか、手動で囲んでください。';}}
+    finally{if(serial===sequence){detecting=false;update();}}
   }
+  $('detect').addEventListener('click',()=>detectPeople(false));
+  $('more').addEventListener('click',()=>detectPeople(true));
+  $('manual').addEventListener('click',()=>{manual=!manual;video.pause();$('videoHint').textContent=manual?'選手の頭から足までドラッグして囲んでください。':'検出した選手をタップして選択できます。';update();});
   canvas.addEventListener('pointerdown',event=>{
-    if(!meta||busy)return;
-    video.pause();canvas.setPointerCapture(event.pointerId);
-    drawing={start:videoPosition(event),frame:currentFrame(),box:null};
-    byId('stage').classList.add('dragging'); event.preventDefault();
+    if(!file||busy||detecting)return;
+    video.pause();canvas.setPointerCapture(event.pointerId);drawing={start:point(event),box:null};event.preventDefault();
   });
-  canvas.addEventListener('pointermove',event=>{
-    if(!drawing)return;
-    drawing.box=normalizedBox(drawing.start,videoPosition(event));draw();
-  });
+  canvas.addEventListener('pointermove',event=>{if(drawing&&manual){drawing.box=boxBetween(drawing.start,point(event));draw();}});
   canvas.addEventListener('pointerup',event=>{
     if(!drawing)return;
-    let box=normalizedBox(drawing.start,videoPosition(event));
-    if(box[2]<10||box[3]<12) {
-      const [x,y]=drawing.start,w=canvas.width*.12,h=canvas.height*.32;
-      box=[Math.max(0,Math.min(canvas.width-w,x-w/2)),Math.max(0,Math.min(canvas.height-h,y-h/2)),w,h];
+    const p=point(event),box=boxBetween(drawing.start,p);drawing=null;
+    if(manual){
+      if(box[2]<8||box[3]<12){message('全身を囲むようにドラッグしてください。',true);draw();return;}
+      if(candidates.length>=8){message('選手は8人までです。再検出または選択解除後に指定してください。',true);return;}
+      candidates.push({box,time:video.currentTime});reference=video.currentTime;toggle(candidates.length-1);return;
     }
-    runners[current].set(drawing.frame,box);
-    drawing=null; byId('stage').classList.remove('dragging');
-    byId('videoHint').textContent=`選手${current+1}を登録しました。必要なら別の時点でも全身を囲んでください。`;
-    setMessage('出力対象と映像の種類を選んで、生成できます。'); renderRunners(); draw();
+    const hits=candidates.map((person,i)=>({person,i})).filter(({person})=>{const [x,y,w,h]=person.box;return Math.abs(video.currentTime-person.time)<.16&&p[0]>=x&&p[0]<=x+w&&p[1]>=y&&p[1]<=y+h;});
+    if(hits.length){hits.sort((a,b)=>a.person.box[2]*a.person.box[3]-b.person.box[2]*b.person.box[3]);toggle(hits[0].i);}
+    else message('選手の枠をタップするか、この場面を検出してください。');
   });
-  canvas.addEventListener('pointercancel',()=>{drawing=null;byId('stage').classList.remove('dragging');draw();});
-  byId('next').addEventListener('click',()=>{
-    const index=runners.findIndex(r=>!r.size);if(index>=0){current=index;renderRunners();draw();}
-  });
-  byId('clear').addEventListener('click',()=>{runners[current].clear();renderRunners();draw();});
-  document.querySelectorAll('input[name="scope"],input[name="mode"]').forEach(input=>input.addEventListener('change',updateButtons));
-  byId('play').addEventListener('click',()=>{if(video.paused)video.play().catch(()=>{});else video.pause();});
-  video.addEventListener('play',()=>{byId('play').textContent='Ⅱ';});
-  video.addEventListener('pause',()=>{byId('play').textContent='▶';});
-  video.addEventListener('timeupdate',()=>{slider.value=video.currentTime;byId('time').textContent=`${timeLabel(video.currentTime)} / ${timeLabel(video.duration)}`;draw();});
-  video.addEventListener('seeked',draw);
-  slider.addEventListener('input',()=>{video.currentTime=Number(slider.value);});
-  video.addEventListener('loadedmetadata',()=>{
-    if(video.videoWidth&&video.videoHeight)byId('stage').style.aspectRatio=`${video.videoWidth}/${video.videoHeight}`;
-    slider.max=video.duration;byId('time').textContent=`0:00 / ${timeLabel(video.duration)}`;
-  });
-  video.addEventListener('error',()=>{if(objectUrl)setMessage('この形式をブラウザで再生できません。MP4動画を選んでください。',true);});
-  byId('file').addEventListener('change',async event=>{
-    const file=event.target.files[0];if(!file)return;
-    if(file.size>120*1024*1024){setMessage('動画は120MB以下にしてください。',true);return;}
-    busy=true;meta=null;uploadToken=null;runners.forEach(r=>r.clear());current=0;
-    byId('resultPanel').hidden=true;byId('resultVideo').removeAttribute('src');
-    byId('progressBox').hidden=true;
+  canvas.addEventListener('pointercancel',()=>{drawing=null;draw();});
+  $('all').addEventListener('click',()=>{document.querySelector('input[name="scope"][value="multi"]').checked=true;selected=new Set(candidates.map((_,i)=>i));update();});
+  $('clear').addEventListener('click',()=>{selected.clear();update();});
+  document.querySelectorAll('input[name="scope"]').forEach(node=>node.addEventListener('change',()=>{if(scope()==='one'&&selected.size>1)selected=new Set([selected.values().next().value]);update();}));
+
+  $('file').addEventListener('change',event=>{
+    const next=event.target.files[0];if(!next)return;
+    if(next.size>120*1024*1024){message('動画は120MB以下にしてください。',true);return;}
+    sequence++;detecting=false;file=next;upload=null;manual=false;resetCandidates();initialSeek=true;pendingInitialDetect=false;
+    $('resultPanel').hidden=true;$('resultVideo').removeAttribute('src');$('progressBox').hidden=true;
     if(objectUrl)URL.revokeObjectURL(objectUrl);
-    objectUrl=URL.createObjectURL(file);video.src=objectUrl;video.hidden=false;canvas.hidden=true;byId('empty').hidden=true;
-    renderRunners();setMessage('動画を読み込んでいます…');
-    try{
-      const form=new FormData();form.append('video',file);
-      const response=await fetch('/api/upload',{method:'POST',body:form});
-      const data=await response.json();if(!response.ok)throw new Error(data.error||'動画を開けませんでした。');
-      meta=data;uploadToken=data.upload;canvas.width=data.width;canvas.height=data.height;canvas.hidden=false;
-      byId('stage').style.aspectRatio=`${data.width}/${data.height}`;slider.max=data.duration;
-      byId('videoHint').textContent='選手1の全身を囲んでください。横から映っている場面がおすすめです。';
-      setMessage('選手を1人以上指定してください。');
-    }catch(error){setMessage(error.message,true);}
-    finally{busy=false;renderRunners();draw();}
+    objectUrl=URL.createObjectURL(file);video.src=objectUrl;video.hidden=false;canvas.hidden=true;$('empty').hidden=true;
+    message('動画を読み込んでいます…');update();
   });
-  async function poll(job,mode){
+  async function sendVideo(){
+    if(upload)return upload;
+    $('stageLabel').textContent='動画を送信中';message('動画をアップロードしています…');
+    const form=new FormData();form.append('video',file);const response=await fetch('/api/upload',{method:'POST',body:form});
+    const data=await response.json();if(!response.ok)throw new Error(data.error||'動画を送信できませんでした。');
+    upload=data;return data;
+  }
+  async function poll(job,mode,q){
     for(;;){
       const response=await fetch(`/api/jobs/${encodeURIComponent(job)}`,{cache:'no-store'});
       if(!response.ok)throw new Error('動画の処理状況を取得できませんでした。');
-      const status=await response.json();
-      byId('stageLabel').textContent=status.stage;byId('percent').textContent=`${status.progress}%`;
-      byId('progress').value=status.progress;
+      const status=await response.json();$('stageLabel').textContent=status.stage;$('percent').textContent=`${status.progress}%`;$('progress').value=status.progress;
       if(status.state==='error')throw new Error(status.error||'動画の生成に失敗しました。');
       if(status.state==='done'){
-        byId('resultVideo').src=status.video;byId('download').href=`${status.video}?download=1`;
-        byId('resultNote').textContent=mode==='natural'?'真横に映った走りを繰り返して合成した60fpsの映像です。':'元の実写を選手に合わせて追尾・補正した映像です。';
-        byId('resultPanel').hidden=false;byId('resultPanel').scrollIntoView({behavior:'smooth',block:'start'});
-        setMessage('完成しました。動画を再生・保存できます。');return;
+        $('resultVideo').src=status.video;$('download').href=`${status.video}?download=1`;
+        $('resultNote').textContent=mode==='natural'?`実写の走りを繰り返して合成した${q==='fast'?'30':'60'}fpsの動画です。`:'元の実写を選手に合わせて補正した動画です。';
+        $('resultPanel').hidden=false;$('resultPanel').scrollIntoView({behavior:'smooth',block:'start'});message('完成しました。動画を再生・保存できます。');return;
       }
-      await new Promise(resolve=>setTimeout(resolve,1200));
+      await new Promise(resolve=>setTimeout(resolve,1500));
     }
   }
-  byId('generate').addEventListener('click',async()=>{
-    const selected=chosen();if(!selected.length||!uploadToken||busy)return;
-    const mode=document.querySelector('input[name="mode"]:checked').value;
-    const body={upload:uploadToken,runners:selected.map(r=>Array.from(r,([frame,box])=>({frame,box}))),mode,reference:currentFrame()};
-    busy=true;video.pause();renderRunners();byId('progressBox').hidden=false;byId('progress').value=0;
-    byId('stageLabel').textContent='準備中';byId('percent').textContent='0%';setMessage('動画を生成しています。');
+  $('generate').addEventListener('click',async()=>{
+    const people=chosen();if(!people.length||busy)return;
+    const mode=document.querySelector('input[name="mode"]:checked').value,q=quality();
+    busy=true;video.pause();update();$('progressBox').hidden=false;$('progress').value=0;$('percent').textContent='0%';
     try{
-      const response=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-      const data=await response.json();if(!response.ok)throw new Error(data.error||'生成を開始できませんでした。');
-      await poll(data.job,mode);
-    }catch(error){setMessage(error.message,true);byId('stageLabel').textContent='処理を終了しました';}
-    finally{busy=false;renderRunners();}
+      const data=await sendVideo();const frame=time=>Math.min(data.frames-1,Math.max(0,Math.round(time*data.fps)));
+      const body={upload:data.upload,runners:people.map(person=>[{frame:frame(person.time),box:person.box}]),mode,quality:q,reference:frame(reference)};
+      const send=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const result=await send.json();if(!send.ok){if(send.status===404)upload=null;throw new Error(result.error||'生成を開始できませんでした。');}
+      message('動画を生成しています。');await poll(result.job,mode,q);
+    }catch(error){message(error.message,true);$('stageLabel').textContent='処理を終了しました';}
+    finally{busy=false;update();}
   });
-  renderRunners();
+  update();
 })();

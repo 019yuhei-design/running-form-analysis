@@ -23,7 +23,7 @@ def region(frame, box):
     return cv2.warpAffine(frame, transform, (512, 512), borderMode=cv2.BORDER_CONSTANT)
 
 
-def estimate(source, boxes, progress, window=None):
+def estimate(source, boxes, progress, window=None, sample_rate=18):
     cap = cv2.VideoCapture(str(source))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -31,6 +31,7 @@ def estimate(source, boxes, progress, window=None):
     first=max(0,min(first,total)); last=max(first,min(last,total))
     poses = [None]*first
     cap.set(cv2.CAP_PROP_POS_FRAMES,first)
+    stride=max(1,round(fps/sample_rate))
     options = vision.PoseLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=str(MODEL)),
         running_mode=vision.RunningMode.VIDEO,
@@ -44,6 +45,9 @@ def estimate(source, boxes, progress, window=None):
                 ok, frame = cap.read()
                 if not ok:
                     break
+                if (i-first)%stride and i!=last-1:
+                    poses.append(None)
+                    continue
                 if boxes is not None:
                     frame = region(frame, boxes[i])
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)

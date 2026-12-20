@@ -13,6 +13,7 @@ from mediapipe.tasks.python import BaseOptions, vision
 
 from side_view import MODEL, SIZE, estimate, prepare, region
 from photo_side import reference_image
+from web_encoder import video_encoder
 
 
 def select_cycle(poses, fps, boxes, hint=None):
@@ -26,6 +27,8 @@ def select_cycle(poses, fps, boxes, hint=None):
             p,vis=pose
             lateral=(p[12]-p[11])+(p[24]-p[23])
             side[i]=abs(lateral[2])/max(np.linalg.norm(lateral[[0,2]]),.001)
+    detected=np.array([i for i,p in enumerate(poses) if p is not None])
+    side=np.interp(np.arange(len(side)),detected,side[detected])
     candidates=[]
     for first in range(len(poses)):
         for period in range(max(5,round(fps*.45)),round(fps*1.65)+1):
@@ -48,19 +51,22 @@ def select_cycle(poses, fps, boxes, hint=None):
     return first,last
 
 
-def cutouts(source,boxes,first,last,fps,compact=False):
+def cutouts(source,boxes,first,last,fps,compact=False,sample_rate=18):
     cap=cv2.VideoCapture(str(source))
     cap.set(cv2.CAP_PROP_POS_FRAMES,first)
     options=vision.PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=str(MODEL)),
         running_mode=vision.RunningMode.VIDEO,output_segmentation_masks=True,
         min_pose_detection_confidence=.35,min_pose_presence_confidence=.35)
     samples=[]
+    indices=set(np.round(np.linspace(first,last,max(6,round((last-first)*min(sample_rate,fps)/fps)+1))).astype(int))
     try:
         with vision.PoseLandmarker.create_from_options(options) as detector:
             for i in range(first,last+1):
                 ok,frame=cap.read()
                 if not ok:
                     break
+                if i not in indices:
+                    continue
                 photo=region(frame,boxes[i]) if boxes is not None else cv2.resize(frame,(512,512))
                 result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,
                     data=cv2.cvtColor(photo,cv2.COLOR_BGR2RGB)),round((i-first)*1000/fps))
@@ -97,7 +103,7 @@ def cutouts(source,boxes,first,last,fps,compact=False):
     # During ground contact, the foot travels backward relative to a tracking
     # camera. Its speed provides the background scroll rate in screen pixels.
     feet=np.array([(s[5]-s[2])*scales[i] for i,s in enumerate(samples)])
-    velocities=np.diff(feet[:,:,0],axis=0)*fps
+    velocities=np.diff(feet[:,:,0],axis=0)*fps*(len(samples)-1)/max(1,last-first)
     stance=(feet[:-1,:,1]>ground_offset-24)&(feet[1:,:,1]>ground_offset-24)
     contact=-velocities[stance&(velocities<0)]
     speed=float(np.clip(np.median(contact),250,1100)) if len(contact) else 600.
@@ -128,8 +134,8 @@ def interpolate_pair(a,b,forward,backward,t,grid_x,grid_y):
     return np.concatenate([color,primary[:,:,3:4]],axis=2)
 
 
-def prepare_cycle(source,boxes,first,last,fps,compact=False):
-    cut,speed=cutouts(source,boxes,first,last,fps,compact=compact)
+def prepare_cycle(source,boxes,first,last,fps,compact=False,sample_rate=18):
+    cut,speed=cutouts(source,boxes,first,last,fps,compact=compact,sample_rate=sample_rate)
     cut[-1]=cut[0].copy()
     flow=cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
     gray=[cv2.cvtColor(np.uint8(np.clip(c[:,:,:3].astype(np.float32)+(255-c[:,:,3:4].astype(np.float32))*.25,0,255)),cv2.COLOR_BGR2GRAY) for c in cut]
@@ -137,29 +143,33 @@ def prepare_cycle(source,boxes,first,last,fps,compact=False):
     return cut,flows,speed
 
 
-def render_cycle(source,boxes,first,last,fps):
-    cut,flows,speed=prepare_cycle(source,boxes,first,last,fps,compact=True)
+def render_cycle(source,boxes,first,last,fps,output_fps=30):
+    cut,flows,speed=prepare_cycle(source,boxes,first,last,fps,compact=True,sample_rate=15 if output_fps==30 else 20)
     gx,gy=np.meshgrid(np.arange(256,dtype=np.float32),np.arange(270,dtype=np.float32))
     rendered=[]
-    frame_count=max(2,round((last-first)*60/fps))
+    frame_count=max(2,round((last-first)*output_fps/fps))
     for i in range(frame_count):
-        phase=i*(last-first)/frame_count
+        phase=i*(len(cut)-1)/frame_count
         j=min(len(flows)-1,int(phase))
         rgba=interpolate_pair(cut[j],cut[j+1],*flows[j],phase-j,gx,gy)
         rendered.append(np.uint8(np.clip(rgba,0,255)))
     return rendered,speed
 
 
-def find_cycle(source,boxes,progress,hint=None):
+def find_cycle(source,boxes,progress,hint=None,quality='fast'):
     cap=cv2.VideoCapture(str(source)); count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); fps=cap.get(cv2.CAP_PROP_FPS) or 30; cap.release()
-    window=None if hint is None else (max(0,hint-round(2.5*fps)),min(count,hint+round(2.5*fps)+1))
-    poses,fps=estimate(source,boxes,progress,window)
+    radius=1.8 if quality=='fast' else 2.5
+    window=None if hint is None else (max(0,hint-round(radius*fps)),min(count,hint+round(radius*fps)+1))
+    sample_rate=15 if quality=='fast' else 20
+    poses,fps=estimate(source,boxes,progress,window,sample_rate)
     try:
         first,last=select_cycle(poses,fps,boxes,hint)
     except (RuntimeError,ValueError):
         if window is None or window==(0,count):
             raise
-        poses,fps=estimate(source,boxes,progress)
+        if quality=='fast':
+            raise RuntimeError('横から映っている場面で選手を選び直してください。')
+        poses,fps=estimate(source,boxes,progress,sample_rate=sample_rate)
         first,last=select_cycle(poses,fps,boxes,hint)
     return first,last,fps,count
 
@@ -188,41 +198,28 @@ def scroll_track(tile,x):
                           flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
 
 
-def generate_natural(source,destination,boxes=None,progress=lambda _:None,hint=None):
-    first,last,fps,count=find_cycle(source,boxes,lambda value:progress(value*.5),hint)
+def generate_natural(source,destination,boxes=None,progress=lambda _:None,hint=None,quality='fast'):
+    first,last,fps,count=find_cycle(source,boxes,lambda value:progress(value*.5),hint,quality)
     center=(first+last)//2
     _,_,_,background,original_points=reference_image(source,center,None if boxes is None else boxes[center],boxes)
-    cycle,speed=render_cycle(source,boxes,first,last,fps)
+    output_fps=30 if quality=='fast' else 60
+    cycle,speed=render_cycle(source,boxes,first,last,fps,output_fps)
     foot=max(original_points[j,1] for j in (27,28,29,30,31,32))
     tile=seamless_track(background,foot)
-    output_fps=60
     n=round(count*output_fps/fps)
-    with tempfile.TemporaryDirectory() as folder:
-        temporary=str(Path(folder)/'natural.mp4')
-        writer=cv2.VideoWriter(temporary,cv2.VideoWriter_fourcc(*'mp4v'),output_fps,SIZE)
-        if not writer.isOpened():
-            raise RuntimeError('MP4を作成できませんでした。')
-        try:
-            for i in range(n):
-                rgba=cv2.resize(cycle[i%len(cycle)],(512,540),interpolation=cv2.INTER_LINEAR).astype(np.float32)
-                frame=scroll_track(tile,speed*i/output_fps)
-                shadow=np.zeros((540,960),np.uint8)
-                cv2.ellipse(shadow,(480,444),(58,5),0,0,360,48,-1,cv2.LINE_AA)
-                shadow=cv2.GaussianBlur(shadow,(0,0),4)
-                frame[:]=(frame*(1-shadow[:,:,None]/255)).astype(np.uint8)
-                alpha=np.clip(rgba[:,:,3:4]/255,0,1)
-                frame[:,224:736]=np.clip(frame[:,224:736]*(1-alpha)+rgba[:,:,:3],0,255).astype(np.uint8)
-                cv2.putText(frame,'AI SIDE VIEW / REPEATED GAIT', (22,32),cv2.FONT_HERSHEY_SIMPLEX,.55,(245,245,245),2,cv2.LINE_AA)
-                writer.write(frame)
-                if i%10==0:
-                    progress(55+43*(i+1)/n)
-        finally:
-            writer.release()
-        if shutil.which('ffmpeg'):
-            result=subprocess.run(['ffmpeg','-y','-loglevel','error','-i',temporary,'-i',str(source),'-map','0:v:0','-map','1:a:0?', '-c:v','libx264','-pix_fmt','yuv420p','-crf','19','-c:a','aac','-movflags','+faststart',str(destination)],capture_output=True)
-            if result.returncode:
-                raise RuntimeError(result.stderr.decode(errors='replace'))
-        else:
-            shutil.copyfile(temporary,destination)
+    shadow=np.zeros((540,960),np.uint8)
+    cv2.ellipse(shadow,(480,444),(58,5),0,0,360,48,-1,cv2.LINE_AA)
+    shadow=(1-cv2.GaussianBlur(shadow,(0,0),4)[:,:,None]/255).astype(np.float32)
+    with video_encoder(destination,source,output_fps,quality) as write:
+        for i in range(n):
+            rgba=cv2.resize(cycle[i%len(cycle)],(512,540),interpolation=cv2.INTER_LINEAR).astype(np.float32)
+            color,alpha=rgba[:,:,:3],np.clip(rgba[:,:,3:4]/255,0,1)
+            frame=scroll_track(tile,speed*i/output_fps)
+            frame[:]=(frame*shadow).astype(np.uint8)
+            frame[:,224:736]=np.clip(frame[:,224:736]*(1-alpha)+color,0,255).astype(np.uint8)
+            cv2.putText(frame,'AI SIDE VIEW / REPEATED GAIT',(22,32),cv2.FONT_HERSHEY_SIMPLEX,.55,(245,245,245),2,cv2.LINE_AA)
+            write(frame)
+            if i%10==0:
+                progress(55+43*(i+1)/n)
     progress(100)
     return first,last
