@@ -177,22 +177,24 @@ class Tests(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import patch
         from analysis import analyze_video
-        with tempfile.TemporaryDirectory() as folder:
-            src = str(Path(folder)/"test.mp4")
-            dst = str(Path(folder)/"out.mp4")
-            writer = cv2.VideoWriter(src,cv2.VideoWriter_fourcc(*"mp4v"),30,(200,200))
-            for _ in range(45):
-                writer.write(np.zeros((200,200,3),np.uint8))
-            writer.release()
-            with patch("analysis.vision.PoseLandmarker.create_from_options") as create:
-                detector = create.return_value.__enter__.return_value
-                detector.detect_for_video.side_effect = lambda img,t: SimpleNamespace(
-                    pose_landmarks=[pose(.25)] + ([pose(.75)] if t>=1000 else []))
-                result = analyze_video(src,dst,None,0,None,time.monotonic()+20)
-            self.assertEqual(len(result["runners"]),2)
-            video=cv2.VideoCapture(dst)
-            self.assertEqual(video.get(cv2.CAP_PROP_FRAME_COUNT),45)
-            video.release()
+        for fps in (30,60):
+            with self.subTest(fps=fps), tempfile.TemporaryDirectory() as folder:
+                src = str(Path(folder)/"test.mp4")
+                dst = str(Path(folder)/"out.mp4")
+                frames=int(fps*1.5)
+                writer = cv2.VideoWriter(src,cv2.VideoWriter_fourcc(*"mp4v"),fps,(200,200))
+                for _ in range(frames):
+                    writer.write(np.zeros((200,200,3),np.uint8))
+                writer.release()
+                with patch("analysis.vision.PoseLandmarker.create_from_options") as create:
+                    detector = create.return_value.__enter__.return_value
+                    detector.detect_for_video.side_effect = lambda img,t: SimpleNamespace(
+                        pose_landmarks=[pose(.25)] + ([pose(.75)] if t>=1000 else []))
+                    result = analyze_video(src,dst,None,0,None,time.monotonic()+20)
+                self.assertEqual(len(result["runners"]),2)
+                video=cv2.VideoCapture(dst)
+                self.assertEqual(video.get(cv2.CAP_PROP_FRAME_COUNT),frames)
+                video.release()
 
     def test_directional_steps(self):
         from analysis import directional_steps, instant_foot_width, stride_reason, integrated_contact_distances, directional_disagreement

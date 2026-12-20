@@ -1208,10 +1208,12 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
         w,h = [int(cap.get(i)) for i in (3,4)]
         if not 1<=fps<=240 or min(w,h)<16 or w*h>9000000:
             raise ValueError("動画を読み込めません。MP4で再試行してください。")
+        duration = cap.get(cv2.CAP_PROP_FRAME_COUNT)/fps-start
+        short_clip = 0<duration<=2.5
         cap.set(cv2.CAP_PROP_POS_MSEC,start*1000)
-        # Keep ordinary 30 fps footage intact: sprint ground contact can span only
-        # two or three frames, so halving it often hides the landing altogether.
-        step = max(1,math.ceil(fps/30.1)) if fast else 1
+        # Preserve 30 fps normally and up to 60 fps in short clips, where a
+        # single missed contact can remove the only usable step.
+        step = max(1,math.ceil(fps/(60.1 if short_clip else 30.1))) if fast else 1
         def size(limit):
             return tuple(max(2,int(n*min(1,limit/max(w,h)))//2*2) for n in (w,h))
         shape = size(720)
@@ -1238,7 +1240,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                 if not ok:
                     raise RuntimeError()
                 frame = cv2.resize(img,shape)
-                small = cv2.resize(frame,size(480 if fast or not count else 720))
+                small = cv2.resize(frame,size(720 if short_clip or not fast else 480))
                 rgb = mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(small,cv2.COLOR_BGR2RGB))
                 detected = detector.detect_for_video(rgb,round((i-1)*1000/fps))
                 poses = detected.pose_landmarks
