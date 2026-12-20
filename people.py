@@ -33,7 +33,9 @@ def detect_people(image,max_people=8,thorough=False):
                 old=np.asarray(candidate['box']); a=np.maximum(box[:2],old[:2]); b=np.minimum(box[:2]+box[2:],old[:2]+old[2:]); intersection=np.prod(np.maximum(b-a,0))
                 if intersection/max(1,box[2]*box[3]+old[2]*old[3]-intersection)>.45:
                     duplicate=True;break
-            if not duplicate:candidates.append({'box':[round(float(v),1) for v in box]})
+            if not duplicate:
+                skeleton=[[round(float(x0+p.x*w),1),round(float(y0+p.y*h),1),round(float(p.visibility),2)] for p in pose]
+                candidates.append({'box':[round(float(v),1) for v in box],'skeleton':skeleton})
     with vision.PoseLandmarker.create_from_options(options) as detector:
         scan(detector,0,0,width,height)
         if (thorough or not candidates) and len(candidates)<max_people:

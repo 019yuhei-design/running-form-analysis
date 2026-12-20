@@ -18,7 +18,7 @@ def video_encoder(destination,source,fps,quality='fast'):
     command=[ffmpeg,'-y','-loglevel','error','-f','rawvideo','-pixel_format','bgr24',
         '-video_size',f'{width}x{height}','-framerate',str(fps),'-i','pipe:0','-i',str(source),
         '-map','0:v:0','-map','1:a:0?','-c:v','libx264','-preset','ultrafast' if quality=='fast' else 'veryfast',
-        '-crf','22','-threads','1','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart','-shortest',str(destination)]
+        '-crf','22','-threads','1','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(destination)]
     with tempfile.TemporaryFile() as errors:
         process=subprocess.Popen(command,stdin=subprocess.PIPE,stderr=errors)
         def write(frame):

@@ -3,6 +3,7 @@
   const $=id=>document.getElementById(id);
   const video=$('sourceVideo'),canvas=$('overlay'),ctx=canvas.getContext('2d'),slider=$('timeline');
   const colors=['#56efbc','#ffaa42','#7fbaff','#ef9afa','#cbef72','#ff939d','#ffe578','#aaa8ff'];
+  const bones=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[27,29],[29,31],[24,26],[26,28],[28,30],[30,32],[0,7],[0,8]];
   let file=null,objectUrl=null,upload=null,candidates=[],selected=new Set(),reference=0;
   let busy=false,detecting=false,manual=false,drawing=null,sequence=0,initialSeek=false;
 
@@ -46,10 +47,13 @@
       const person=candidates[i];
       if(Math.abs(video.currentTime-person.time)>.16)continue;
       const [x,y,w,h]=person.box,active=selected.has(i);
-      ctx.strokeStyle=colors[i];ctx.fillStyle=colors[i];ctx.lineWidth=(active?3.5:2)*ratio;
-      if(!active)ctx.setLineDash([5*ratio,3*ratio]);
-      ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);
-      if(active){ctx.globalAlpha=.13;ctx.fillRect(x,y,w,h);ctx.globalAlpha=1;}
+      ctx.strokeStyle=colors[i];ctx.fillStyle=colors[i];ctx.lineWidth=(active?4:2.5)*ratio;ctx.lineCap='round';ctx.lineJoin='round';
+      if(person.skeleton){
+        const joints=person.skeleton;
+        for(const [a,b] of bones){if(!joints[a]||!joints[b]||Math.min(joints[a][2],joints[b][2])<.30)continue;ctx.beginPath();ctx.moveTo(joints[a][0],joints[a][1]);ctx.lineTo(joints[b][0],joints[b][1]);ctx.stroke();}
+        for(const index of [0,11,12,13,14,15,16,23,24,25,26,27,28]){const joint=joints[index];if(!joint||joint[2]<.30)continue;ctx.beginPath();ctx.arc(joint[0],joint[1],(active?3.3:2.5)*ratio,0,Math.PI*2);ctx.fill();}
+        if(active){ctx.setLineDash([5*ratio,4*ratio]);ctx.lineWidth=1.2*ratio;ctx.strokeRect(x,y,w,h);ctx.setLineDash([]);}
+      }else{ctx.strokeRect(x,y,w,h);}
       const radius=13*ratio,centerX=x+w/2,centerY=Math.max(radius,y-radius*.7);
       ctx.beginPath();ctx.arc(centerX,centerY,radius,0,Math.PI*2);ctx.fill();
       ctx.fillStyle='#102c32';ctx.font=`bold ${14*ratio}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(i+1),centerX,centerY);
@@ -94,10 +98,10 @@
       if(!response.ok)throw new Error(data.error||'選手を検出できませんでした。');
       if(serial!==sequence)return;
       const sx=video.videoWidth/data.width,sy=video.videoHeight/data.height;
-      candidates=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),time:at}));
+      candidates=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),skeleton:person.skeleton?.map(([x,y,visibility])=>[x*sx,y*sy,visibility]),time:at}));
       reference=at;
       if(candidates.length===1)selected.add(0);
-      $('videoHint').textContent=candidates.length?`${candidates.length}人を検出しました。番号や映像の選手をタップしてください。`:'選手が見つかりません。別の場面で再検出するか、手動で囲んでください。';
+      $('videoHint').textContent=candidates.length?`${candidates.length}人を検出しました。骨格線の番号をタップして選びます。`:'選手が見つかりません。別の場面で再検出するか、手動で囲んでください。';
       message(candidates.length?'選手をタップして生成対象を選びます。':'手動で選手を囲むこともできます。');
     }catch(error){if(serial===sequence){message(error.message,true);$('videoHint').textContent='別の場面で再検出するか、手動で囲んでください。';}}
     finally{if(serial===sequence){detecting=false;update();}}
@@ -118,7 +122,8 @@
       if(candidates.length>=8){message('選手は8人までです。再検出または選択解除後に指定してください。',true);return;}
       candidates.push({box,time:video.currentTime});reference=video.currentTime;toggle(candidates.length-1);return;
     }
-    const hits=candidates.map((person,i)=>({person,i})).filter(({person})=>{const [x,y,w,h]=person.box;return Math.abs(video.currentTime-person.time)<.16&&p[0]>=x&&p[0]<=x+w&&p[1]>=y&&p[1]<=y+h;});
+    const radius=13*canvas.width/Math.max(canvas.clientWidth,1);
+    const hits=candidates.map((person,i)=>({person,i})).filter(({person})=>{const [x,y,w,h]=person.box;const cx=x+w/2,cy=Math.max(radius,y-radius*.7);const tag=(p[0]-cx)**2+(p[1]-cy)**2<=(radius*1.4)**2;return Math.abs(video.currentTime-person.time)<.16&&(tag||(p[0]>=x&&p[0]<=x+w&&p[1]>=y&&p[1]<=y+h));});
     if(hits.length){hits.sort((a,b)=>a.person.box[2]*a.person.box[3]-b.person.box[2]*b.person.box[3]);toggle(hits[0].i);}
     else message('選手の枠をタップするか、この場面を検出してください。');
   });
