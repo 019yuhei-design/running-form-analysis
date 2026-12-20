@@ -23,6 +23,9 @@ MODEL_PATH = os.path.join(
     "pose_landmarker_lite.task"
 )
 
+# Conservative upper bound for rejecting incompatible distance/time estimates.
+MAX_STEP_SPEED = 13.0
+
 
 # ==========================================
 # MediaPipe PoseLandmarker の番号
@@ -302,12 +305,11 @@ class Run:
                 if key not in directional:
                     directional[key]=value
                     direction_method[key]="3D骨格の参考推定"
-        if side_view and len(directional)<2:
-            for key,value in directional_steps(self.foot_samples,self.metric_positions,hz,min_intervals=1).items():
-                if key not in directional:
-                    directional[key]=value
-                    direction_method[key]="1回以上の着地間隔の参考推定"
         contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz) if side_view else {}
+        # A short observed interval fills a missing direction; it cannot replace
+        # an existing estimate based on several intervals in a longer run.
+        contacts={key:measurement for key,measurement in contacts.items()
+                  if measurement["count"]>=2 or key not in directional}
         for key,measurement in contacts.items():
             directional[key]=measurement["value"]
             direction_method[key]="接地した足先の移動距離"
@@ -321,7 +323,8 @@ class Run:
             instant["either"]=dict(value=round(float(gap),1),time=round(float(t),2))
         reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
         stride_disagreement = directional_disagreement(directional)
-        stride_uncertain = stride_disagreement or bool(directional and len(contacts)<2)
+        stride_uncertain = stride_disagreement or bool(directional and (
+            len(contacts)<2 or any(value["count"]<2 for value in contacts.values())))
         posture = posture_feedback(self.forward_samples, side_view, condition)
         training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,self.samples,self.arm_samples if side_view else ())
         model_height = estimate_model_height(self.height_samples)
@@ -637,7 +640,7 @@ def stance_speed(arr,direction,hz):
             continue
         col=1+2*side_a
         velocity=-(b[col]*b[5]-a[col]*a[5])*direction/dt
-        if .7<velocity<13:
+        if .7<velocity<MAX_STEP_SPEED:
             speeds.append(velocity)
     if len(speeds)<6:
         return None
@@ -804,8 +807,10 @@ def confirmed_contact_distances(feet,positions,hz):
         col=1+2*side
         x0=p[1]+previous[col]
         x1=q[1]+current[col]
+        y0=previous[8]+previous[col+1]
+        y1=current[8]+current[col+1]
         scale=(p[2]+q[2])/2
-        if abs(x1-x0)*scale/dt>2.4 or max(p[2],q[2])>1.25*min(p[2],q[2]):
+        if abs(x1-x0)*scale/dt>2.4 or abs(y1-y0)*scale/dt>3.0 or max(p[2],q[2])>1.25*min(p[2],q[2]):
             continue
         # Consecutive stable frames belong to the same contact, not extra steps.
         if events and events[-1][1]==side and events[-1][3]==q[4] and current[0]-events[-1][0]<.65:
@@ -816,7 +821,7 @@ def confirmed_contact_distances(feet,positions,hz):
     for a,b in zip(events,events[1:]):
         t0,side,i,segment,direction=a
         t1,next_side,j,next_segment,next_direction=b
-        if side==next_side or segment!=next_segment or direction!=next_direction or not .10<=t1-t0<=.55:
+        if side==next_side or segment!=next_segment or direction!=next_direction or not .13<=t1-t0<=.55:
             continue
         samples=positions[i:j+1]
         if any(p is None or p[4]!=segment for p in samples):
@@ -831,17 +836,19 @@ def confirmed_contact_distances(feet,positions,hz):
             continue
         start,end=feet[i],feet[j]
         length=direction*(pelvis+end[1+2*next_side]*end[5]-start[1+2*side]*start[5])
-        if .25<=length<=3:
+        if .25<=length<=3 and length/(t1-t0)<=MAX_STEP_SPEED:
             lengths[side].append((length,t0,t1))
 
     result={}
     for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
         values=lengths[side]
-        if len(values)<2:
+        if not values:
             continue
         median=float(np.median([value[0] for value in values]))
         stable=[value for value in values if abs(value[0]-median)<=.25*median]
-        if len(stable)<2 or len(stable)<.6*len(values):
+        # One complete, checked landing interval is useful as a partial estimate.
+        # If several were observed, retain the usual agreement requirement.
+        if len(stable)<min(2,len(values)) or len(stable)<.6*len(values):
             continue
         median=float(np.median([value[0] for value in stable]))
         low=min(value[0] for value in stable)
@@ -901,7 +908,7 @@ def integrated_contact_distances(feet,positions,hz):
                 continue
             foot_offset=end[1+2*next_side]*end[5]-start[1+2*side]*start[5]
             length=(pelvis+foot_offset)*np.sign(pelvis)
-            if .25<=length<=3:
+            if .25<=length<=3 and length/(end[0]-start[0])<=MAX_STEP_SPEED:
                 values[side].append(length)
     result={}
     for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
@@ -943,7 +950,7 @@ def directional_steps(feet,positions,hz,min_intervals=3):
         if max(a[3],b[3])>1.35*min(a[3],b[3]):
             continue
         delta=(b[2]-a[2])*(a[3]+b[3])/2
-        if .25<=abs(delta)<=3:
+        if .25<=abs(delta)<=3 and abs(delta)/(b[0]-a[0])<=MAX_STEP_SPEED:
             values[a[1]].append(delta)
     result={}
     for side, key in [(0,"left_to_right"),(1,"right_to_left")]:
@@ -1065,7 +1072,7 @@ def automatic_stride(samples, hz):
             if scale<=0 or np.ptp(scale_values)>.30*scale:
                 continue
             length = (arr[right,1]-arr[left,1])*scale
-            if .25<=abs(length)<=3.0:
+            if .25<=abs(length)<=3.0 and abs(length)/dt<=MAX_STEP_SPEED:
                 lengths.append(length)
         if len(lengths)<4:
             continue
@@ -1201,10 +1208,12 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
         w,h = [int(cap.get(i)) for i in (3,4)]
         if not 1<=fps<=240 or min(w,h)<16 or w*h>9000000:
             raise ValueError("動画を読み込めません。MP4で再試行してください。")
+        duration = cap.get(cv2.CAP_PROP_FRAME_COUNT)/fps-start
+        short_clip = 0<duration<=2.5
         cap.set(cv2.CAP_PROP_POS_MSEC,start*1000)
-        # Keep ordinary 30 fps footage intact: sprint ground contact can span only
-        # two or three frames, so halving it often hides the landing altogether.
-        step = max(1,math.ceil(fps/30.1)) if fast else 1
+        # Preserve 30 fps normally and up to 60 fps in short clips, where a
+        # single missed contact can remove the only usable step.
+        step = max(1,math.ceil(fps/(60.1 if short_clip else 30.1))) if fast else 1
         def size(limit):
             return tuple(max(2,int(n*min(1,limit/max(w,h)))//2*2) for n in (w,h))
         shape = size(720)
@@ -1231,7 +1240,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                 if not ok:
                     raise RuntimeError()
                 frame = cv2.resize(img,shape)
-                small = cv2.resize(frame,size(480 if fast or not count else 720))
+                small = cv2.resize(frame,size(720 if short_clip or not fast else 480))
                 rgb = mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(small,cv2.COLOR_BGR2RGB))
                 detected = detector.detect_for_video(rgb,round((i-1)*1000/fps))
                 poses = detected.pose_landmarks
@@ -1284,7 +1293,8 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                                     left=max((xy[29],xy[31]),key=lambda p:p[1])-hip
                                     right=max((xy[30],xy[32]),key=lambda p:p[1])-hip
                                     ground_sample=(run.times[-1],float(left[0]),float(left[1]),
-                                                   float(right[0]),float(right[1]),scale,run.positions[-1][2],fwd)
+                                                   float(right[0]),float(right[1]),scale,run.positions[-1][2],fwd,
+                                                   float(hip[1]-camera_offset[1]))
                             sample=(run.times[-1],float(xy[23:25,0].mean()-camera_offset[0]),
                                     scale,run.ankle_separation[-1],camera_segment)
                     run.metric_positions.append(sample)
@@ -1297,7 +1307,9 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                     break
         hz = fps/step
         entries = [r.summary(condition,hz) for r in runs if r.angles and
-                   (not group or len(r.angles)>=max(3,hz*.35))]
+                   (not group or len(r.angles)>=3)]
+        if group:
+            entries = [entry for entry in entries if entry['detected']>=max(3,hz*.35) or entry['contacts']]
         if not entries:
             raise ValueError("追跡できませんでした。全身が大きく映る場面で試してください。")
         for entry in entries:

@@ -177,22 +177,24 @@ class Tests(unittest.TestCase):
         from pathlib import Path
         from unittest.mock import patch
         from analysis import analyze_video
-        with tempfile.TemporaryDirectory() as folder:
-            src = str(Path(folder)/"test.mp4")
-            dst = str(Path(folder)/"out.mp4")
-            writer = cv2.VideoWriter(src,cv2.VideoWriter_fourcc(*"mp4v"),30,(200,200))
-            for _ in range(45):
-                writer.write(np.zeros((200,200,3),np.uint8))
-            writer.release()
-            with patch("analysis.vision.PoseLandmarker.create_from_options") as create:
-                detector = create.return_value.__enter__.return_value
-                detector.detect_for_video.side_effect = lambda img,t: SimpleNamespace(
-                    pose_landmarks=[pose(.25)] + ([pose(.75)] if t>=1000 else []))
-                result = analyze_video(src,dst,None,0,None,time.monotonic()+20)
-            self.assertEqual(len(result["runners"]),2)
-            video=cv2.VideoCapture(dst)
-            self.assertEqual(video.get(cv2.CAP_PROP_FRAME_COUNT),45)
-            video.release()
+        for fps in (30,60):
+            with self.subTest(fps=fps), tempfile.TemporaryDirectory() as folder:
+                src = str(Path(folder)/"test.mp4")
+                dst = str(Path(folder)/"out.mp4")
+                frames=int(fps*1.5)
+                writer = cv2.VideoWriter(src,cv2.VideoWriter_fourcc(*"mp4v"),fps,(200,200))
+                for _ in range(frames):
+                    writer.write(np.zeros((200,200,3),np.uint8))
+                writer.release()
+                with patch("analysis.vision.PoseLandmarker.create_from_options") as create:
+                    detector = create.return_value.__enter__.return_value
+                    detector.detect_for_video.side_effect = lambda img,t: SimpleNamespace(
+                        pose_landmarks=[pose(.25)] + ([pose(.75)] if t>=1000 else []))
+                    result = analyze_video(src,dst,None,0,None,time.monotonic()+20)
+                self.assertEqual(len(result["runners"]),2)
+                video=cv2.VideoCapture(dst)
+                self.assertEqual(video.get(cv2.CAP_PROP_FRAME_COUNT),frames)
+                video.release()
 
     def test_directional_steps(self):
         from analysis import directional_steps, instant_foot_width, stride_reason, integrated_contact_distances, directional_disagreement
@@ -227,12 +229,27 @@ class Tests(unittest.TestCase):
             planted=step*75+(0 if phase<2 else (phase-1)*18)
             other=pelvis+30
             lx,rx=(planted,other) if left else (other,planted)
-            feet.append((t,lx-pelvis,100 if left else 70,rx-pelvis,70 if left else 100,.02,50,.2))
+            feet.append((t,lx-pelvis,100 if left else 70,rx-pelvis,70 if left else 100,.02,50,.2,0))
             positions.append((t,pelvis,.02,0,0))
         result=confirmed_contact_distances(feet,positions,20)
         self.assertEqual({k:v["value"] for k,v in result.items()},
                          {"left_to_right":1.5,"right_to_left":1.5})
         self.assertGreaterEqual(result["left_to_right"]["count"],2)
+        partial=confirmed_contact_distances(feet[:7],positions[:7],20)
+        self.assertEqual(set(partial),{"left_to_right"})
+        self.assertEqual(partial["left_to_right"]["value"],1.5)
+        self.assertEqual(partial["left_to_right"]["count"],1)
+        self.assertEqual(partial["left_to_right"]["start"],0)
+        self.assertEqual(partial["left_to_right"]["end"],.25)
+        self.assertEqual(confirmed_contact_distances(feet[:6],positions[:6],20),{})
+        # The same contact pattern cannot imply 2.7m in a sixth of a second.
+        fast_feet=[(t/1.5,lx*1.8,ly,rx*1.8,ry,s,torso,fwd,y)
+                   for t,lx,ly,rx,ry,s,torso,fwd,y in feet]
+        fast_positions=[(t/1.5,x*1.8,s,a,c) for t,x,s,a,c in positions]
+        self.assertEqual(confirmed_contact_distances(fast_feet,fast_positions,30),{})
+        # A foot moving vertically is not a stationary ground contact.
+        airborne=[sample[:-1]+(i*20,) for i,sample in enumerate(feet)]
+        self.assertEqual(confirmed_contact_distances(airborne,positions,20),{})
         self.assertEqual(confirmed_contact_distances(feet,[(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(positions)],20),{})
         self.assertEqual(confirmed_contact_distances(feet,[None]*len(positions),20),{})
 
