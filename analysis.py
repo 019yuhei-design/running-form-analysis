@@ -302,15 +302,19 @@ class Run:
                 if key not in directional:
                     directional[key]=value
                     direction_method[key]="3D骨格の参考推定"
+        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz) if side_view else {}
+        # A short observed interval fills a missing direction; it cannot replace
+        # an existing estimate based on several intervals in a longer run.
+        contacts={key:measurement for key,measurement in contacts.items()
+                  if measurement["count"]>=2 or key not in directional}
+        for key,measurement in contacts.items():
+            directional[key]=measurement["value"]
+            direction_method[key]="接地した足先の移動距離"
         if side_view and len(directional)<2:
             for key,value in directional_steps(self.foot_samples,self.metric_positions,hz,min_intervals=1).items():
                 if key not in directional:
                     directional[key]=value
                     direction_method[key]="1回以上の着地間隔の参考推定"
-        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz) if side_view else {}
-        for key,measurement in contacts.items():
-            directional[key]=measurement["value"]
-            direction_method[key]="接地した足先の移動距離"
         if len(directional)==2:
             stride=round(float(np.mean(list(directional.values()))),2)
             method="左右の着地間隔の平均"
@@ -321,7 +325,8 @@ class Run:
             instant["either"]=dict(value=round(float(gap),1),time=round(float(t),2))
         reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
         stride_disagreement = directional_disagreement(directional)
-        stride_uncertain = stride_disagreement or bool(directional and len(contacts)<2)
+        stride_uncertain = stride_disagreement or bool(directional and (
+            len(contacts)<2 or any(value["count"]<2 for value in contacts.values())))
         posture = posture_feedback(self.forward_samples, side_view, condition)
         training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,self.samples,self.arm_samples if side_view else ())
         model_height = estimate_model_height(self.height_samples)
@@ -837,11 +842,13 @@ def confirmed_contact_distances(feet,positions,hz):
     result={}
     for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
         values=lengths[side]
-        if len(values)<2:
+        if not values:
             continue
         median=float(np.median([value[0] for value in values]))
         stable=[value for value in values if abs(value[0]-median)<=.25*median]
-        if len(stable)<2 or len(stable)<.6*len(values):
+        # One complete, checked landing interval is useful as a partial estimate.
+        # If several were observed, retain the usual agreement requirement.
+        if len(stable)<min(2,len(values)) or len(stable)<.6*len(values):
             continue
         median=float(np.median([value[0] for value in stable]))
         low=min(value[0] for value in stable)
@@ -1297,7 +1304,9 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                     break
         hz = fps/step
         entries = [r.summary(condition,hz) for r in runs if r.angles and
-                   (not group or len(r.angles)>=max(3,hz*.35))]
+                   (not group or len(r.angles)>=3)]
+        if group:
+            entries = [entry for entry in entries if entry['detected']>=max(3,hz*.35) or entry['contacts']]
         if not entries:
             raise ValueError("追跡できませんでした。全身が大きく映る場面で試してください。")
         for entry in entries:

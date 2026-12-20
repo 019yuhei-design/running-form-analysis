@@ -233,6 +233,13 @@ class Tests(unittest.TestCase):
         self.assertEqual({k:v["value"] for k,v in result.items()},
                          {"left_to_right":1.5,"right_to_left":1.5})
         self.assertGreaterEqual(result["left_to_right"]["count"],2)
+        partial=confirmed_contact_distances(feet[:7],positions[:7],20)
+        self.assertEqual(set(partial),{"left_to_right"})
+        self.assertEqual(partial["left_to_right"]["value"],1.5)
+        self.assertEqual(partial["left_to_right"]["count"],1)
+        self.assertEqual(partial["left_to_right"]["start"],0)
+        self.assertEqual(partial["left_to_right"]["end"],.25)
+        self.assertEqual(confirmed_contact_distances(feet[:6],positions[:6],20),{})
         self.assertEqual(confirmed_contact_distances(feet,[(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(positions)],20),{})
         self.assertEqual(confirmed_contact_distances(feet,[None]*len(positions),20),{})
 

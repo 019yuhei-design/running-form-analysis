@@ -58,7 +58,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <h3><span class="tag">{{a.number}}番</span>　{{a.start}}秒から {{a.duration}}秒間</h3>
 <button type="button" onclick="replay(this,{{a.start}})">この人の場面を見る</button>
 {% if a.lost %}<small>途中で追跡が途切れました</small>{% endif %}
-{% if a.ready or a.instant %}
+{% if a.ready or a.instant or a.directional %}
 <div class="features">
 <div class="report-head"><span>RUN REPORT</span><h3>今回の走り</h3></div>
 <div class="metric-grid">
@@ -69,7 +69,9 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% set ri=a.instant.right_to_left %}
 {% set either=a.instant.either %}
 {% set contacts=a.contacts|default({}) %}
-{% set use_right=(right and 'right_to_left' in contacts and 'left_to_right' not in contacts) or (not left and (right or (not li and ri))) %}
+{% set left_contact=contacts.get('left_to_right',{}) %}
+{% set right_contact=contacts.get('right_to_left',{}) %}
+{% set use_right=(right and right_contact.get('count',0)>left_contact.get('count',0)) or (not left and (right or (not li and ri))) %}
 {% set primary_step=right if use_right and right else left or right %}
 {% set primary_instant=li or ri or either if not primary_step else none %}
 {% set contact=contacts.get('right_to_left' if use_right else 'left_to_right') %}
@@ -77,11 +79,11 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <small>ストライド（{{'右足の着地 → 次の左足の着地' if use_right else '左足の着地 → 次の右足の着地'}}）</small>
 <strong>{% if primary_step %}約 <span data-ai-m="{{primary_step}}">{{'%.1f'|format(primary_step)}}</span><em> m</em>{% else %}測定保留{% endif %}</strong>
 <div class="step-demo"><div class="step-foot">{{'右足' if use_right else '左足'}}</div><div class="step-line"><span>← 着地間の距離 →</span></div><div class="step-foot right">{{'左足' if use_right else '右足'}}</div></div>
-<span>{% if contact %}接地候補を複数フレームで確認（{{contact.count}}回）{% elif primary_step %}接地を十分に確認できなかったため概算です。{% else %}{{a.stride_reason}}{% endif %}</span>
-{% if contact %}<small style="margin-top:8px">確認した距離の範囲：約<span data-ai-m="{{contact.low}}">{{'%.1f'|format(contact.low)}}</span>〜<span data-ai-m="{{contact.high}}">{{'%.1f'|format(contact.high)}}</span>m</small><button type="button" onclick="replay(this,{{contact.start}})">着地の場面を見る</button>{% endif %}
+<span>{% if contact and contact.count==1 %}読み取れた1歩の参考値{% elif contact %}接地候補を複数フレームで確認（{{contact.count}}回）{% elif primary_step %}接地を十分に確認できなかったため概算です。{% else %}{{a.stride_reason}}{% endif %}</span>
+{% if contact %}<small style="margin-top:8px">着地を読み取った場面：{{contact.start}}〜{{contact.end}}秒</small>{% if contact.count>1 %}<small>確認した距離の範囲：約<span data-ai-m="{{contact.low}}">{{'%.1f'|format(contact.low)}}</span>〜<span data-ai-m="{{contact.high}}">{{'%.1f'|format(contact.high)}}</span>m</small>{% endif %}<button type="button" onclick="replay(this,{{contact.start}})">着地の場面を見る</button>{% endif %}
 {% if not primary_step and primary_instant %}<p style="font-size:13px">瞬間の足の開き幅（参考） 約<span data-ai-m="{{primary_instant.value}}">{{'%.1f'|format(primary_instant.value)}}</span>m。着地間の距離は測定できませんでした。</p><button type="button" onclick="replay(this,{{primary_instant.time}})">この瞬間を見る</button>{% endif %}
-<div class="opposite"><span>左足の着地 → 右足の着地{% if left %}<br><small>{{'接地候補を確認' if 'left_to_right' in contacts else '概算'}}</small>{% endif %}</span><b>{% if left %}約 <span data-ai-m="{{left}}">{{'%.1f'|format(left)}}</span> m{% else %}未検出{% endif %}</b></div>
-<div class="opposite"><span>右足の着地 → 左足の着地{% if right %}<br><small>{{'接地候補を確認' if 'right_to_left' in contacts else '概算'}}</small>{% endif %}</span><b>{% if right %}約 <span data-ai-m="{{right}}">{{'%.1f'|format(right)}}</span> m{% else %}未検出{% endif %}</b></div>
+<div class="opposite"><span>左足の着地 → 右足の着地{% if left %}<br><small>{{'1歩の参考値' if left_contact.get('count')==1 else '接地候補を確認' if left_contact else '概算'}}</small>{% endif %}</span><b>{% if left %}約 <span data-ai-m="{{left}}">{{'%.1f'|format(left)}}</span> m{% else %}未検出{% endif %}</b></div>
+<div class="opposite"><span>右足の着地 → 左足の着地{% if right %}<br><small>{{'1歩の参考値' if right_contact.get('count')==1 else '接地候補を確認' if right_contact else '概算'}}</small>{% endif %}</span><b>{% if right %}約 <span data-ai-m="{{right}}">{{'%.1f'|format(right)}}</span> m{% else %}未検出{% endif %}</b></div>
 {% for key,value in a.side_reference.items() %}{% if key not in contacts and a.direction_method.get(key) != "真横に近い区間の着地移動" %}<small style="margin-top:8px">真横に近い区間の参考：{{"左→右" if key=="left_to_right" else "右→左"}} 約<span data-ai-m="{{value}}">{{'%.1f'|format(value)}}</span>m</small>{% endif %}{% endfor %}
 {% if a.stride_uncertain %}<p style="background:#593e29;color:#fff0cb;padding:10px;border-radius:7px;font-size:13px">{% if a.stride_disagreement %}左右の推定値の差が大きく、再確認が必要です。{% else %}片側または両側の接地確認が不足しています。{% endif %}今回の値は参考として扱ってください。</p>{% endif %}
 {% if not left and li and primary_instant != li %}<small>右足が前の瞬間の足幅 約<span data-ai-m="{{li.value}}">{{'%.1f'|format(li.value)}}</span>m</small>{% endif %}
