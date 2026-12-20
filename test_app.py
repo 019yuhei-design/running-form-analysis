@@ -227,7 +227,7 @@ class Tests(unittest.TestCase):
             planted=step*75+(0 if phase<2 else (phase-1)*18)
             other=pelvis+30
             lx,rx=(planted,other) if left else (other,planted)
-            feet.append((t,lx-pelvis,100 if left else 70,rx-pelvis,70 if left else 100,.02,50,.2))
+            feet.append((t,lx-pelvis,100 if left else 70,rx-pelvis,70 if left else 100,.02,50,.2,0))
             positions.append((t,pelvis,.02,0,0))
         result=confirmed_contact_distances(feet,positions,20)
         self.assertEqual({k:v["value"] for k,v in result.items()},
@@ -240,6 +240,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(partial["left_to_right"]["start"],0)
         self.assertEqual(partial["left_to_right"]["end"],.25)
         self.assertEqual(confirmed_contact_distances(feet[:6],positions[:6],20),{})
+        # The same contact pattern cannot imply 2.7m in a sixth of a second.
+        fast_feet=[(t/1.5,lx*1.8,ly,rx*1.8,ry,s,torso,fwd,y)
+                   for t,lx,ly,rx,ry,s,torso,fwd,y in feet]
+        fast_positions=[(t/1.5,x*1.8,s,a,c) for t,x,s,a,c in positions]
+        self.assertEqual(confirmed_contact_distances(fast_feet,fast_positions,30),{})
+        # A foot moving vertically is not a stationary ground contact.
+        airborne=[sample[:-1]+(i*20,) for i,sample in enumerate(feet)]
+        self.assertEqual(confirmed_contact_distances(airborne,positions,20),{})
         self.assertEqual(confirmed_contact_distances(feet,[(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(positions)],20),{})
         self.assertEqual(confirmed_contact_distances(feet,[None]*len(positions),20),{})
 

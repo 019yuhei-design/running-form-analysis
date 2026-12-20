@@ -23,6 +23,9 @@ MODEL_PATH = os.path.join(
     "pose_landmarker_lite.task"
 )
 
+# Conservative upper bound for rejecting incompatible distance/time estimates.
+MAX_STEP_SPEED = 13.0
+
 
 # ==========================================
 # MediaPipe PoseLandmarker の番号
@@ -310,11 +313,6 @@ class Run:
         for key,measurement in contacts.items():
             directional[key]=measurement["value"]
             direction_method[key]="接地した足先の移動距離"
-        if side_view and len(directional)<2:
-            for key,value in directional_steps(self.foot_samples,self.metric_positions,hz,min_intervals=1).items():
-                if key not in directional:
-                    directional[key]=value
-                    direction_method[key]="1回以上の着地間隔の参考推定"
         if len(directional)==2:
             stride=round(float(np.mean(list(directional.values()))),2)
             method="左右の着地間隔の平均"
@@ -642,7 +640,7 @@ def stance_speed(arr,direction,hz):
             continue
         col=1+2*side_a
         velocity=-(b[col]*b[5]-a[col]*a[5])*direction/dt
-        if .7<velocity<13:
+        if .7<velocity<MAX_STEP_SPEED:
             speeds.append(velocity)
     if len(speeds)<6:
         return None
@@ -809,8 +807,10 @@ def confirmed_contact_distances(feet,positions,hz):
         col=1+2*side
         x0=p[1]+previous[col]
         x1=q[1]+current[col]
+        y0=previous[8]+previous[col+1]
+        y1=current[8]+current[col+1]
         scale=(p[2]+q[2])/2
-        if abs(x1-x0)*scale/dt>2.4 or max(p[2],q[2])>1.25*min(p[2],q[2]):
+        if abs(x1-x0)*scale/dt>2.4 or abs(y1-y0)*scale/dt>3.0 or max(p[2],q[2])>1.25*min(p[2],q[2]):
             continue
         # Consecutive stable frames belong to the same contact, not extra steps.
         if events and events[-1][1]==side and events[-1][3]==q[4] and current[0]-events[-1][0]<.65:
@@ -821,7 +821,7 @@ def confirmed_contact_distances(feet,positions,hz):
     for a,b in zip(events,events[1:]):
         t0,side,i,segment,direction=a
         t1,next_side,j,next_segment,next_direction=b
-        if side==next_side or segment!=next_segment or direction!=next_direction or not .10<=t1-t0<=.55:
+        if side==next_side or segment!=next_segment or direction!=next_direction or not .13<=t1-t0<=.55:
             continue
         samples=positions[i:j+1]
         if any(p is None or p[4]!=segment for p in samples):
@@ -836,7 +836,7 @@ def confirmed_contact_distances(feet,positions,hz):
             continue
         start,end=feet[i],feet[j]
         length=direction*(pelvis+end[1+2*next_side]*end[5]-start[1+2*side]*start[5])
-        if .25<=length<=3:
+        if .25<=length<=3 and length/(t1-t0)<=MAX_STEP_SPEED:
             lengths[side].append((length,t0,t1))
 
     result={}
@@ -908,7 +908,7 @@ def integrated_contact_distances(feet,positions,hz):
                 continue
             foot_offset=end[1+2*next_side]*end[5]-start[1+2*side]*start[5]
             length=(pelvis+foot_offset)*np.sign(pelvis)
-            if .25<=length<=3:
+            if .25<=length<=3 and length/(end[0]-start[0])<=MAX_STEP_SPEED:
                 values[side].append(length)
     result={}
     for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
@@ -950,7 +950,7 @@ def directional_steps(feet,positions,hz,min_intervals=3):
         if max(a[3],b[3])>1.35*min(a[3],b[3]):
             continue
         delta=(b[2]-a[2])*(a[3]+b[3])/2
-        if .25<=abs(delta)<=3:
+        if .25<=abs(delta)<=3 and abs(delta)/(b[0]-a[0])<=MAX_STEP_SPEED:
             values[a[1]].append(delta)
     result={}
     for side, key in [(0,"left_to_right"),(1,"right_to_left")]:
@@ -1072,7 +1072,7 @@ def automatic_stride(samples, hz):
             if scale<=0 or np.ptp(scale_values)>.30*scale:
                 continue
             length = (arr[right,1]-arr[left,1])*scale
-            if .25<=abs(length)<=3.0:
+            if .25<=abs(length)<=3.0 and abs(length)/dt<=MAX_STEP_SPEED:
                 lengths.append(length)
         if len(lengths)<4:
             continue
@@ -1291,7 +1291,8 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                                     left=max((xy[29],xy[31]),key=lambda p:p[1])-hip
                                     right=max((xy[30],xy[32]),key=lambda p:p[1])-hip
                                     ground_sample=(run.times[-1],float(left[0]),float(left[1]),
-                                                   float(right[0]),float(right[1]),scale,run.positions[-1][2],fwd)
+                                                   float(right[0]),float(right[1]),scale,run.positions[-1][2],fwd,
+                                                   float(hip[1]-camera_offset[1]))
                             sample=(run.times[-1],float(xy[23:25,0].mean()-camera_offset[0]),
                                     scale,run.ankle_separation[-1],camera_segment)
                     run.metric_positions.append(sample)
