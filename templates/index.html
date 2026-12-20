@@ -82,7 +82,7 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <form id="analyze-form" action="/analyze" method="POST" enctype="multipart/form-data">
 <h2>動画で走りを分析する</h2>
 <input id="videos" name="videos" type="file" accept="video/*" multiple required>
-<p class="note">動画を選ぶ → 全員を分析 → 自分の番号を選ぶ<br>最大30秒・4本・合計120MB</p>
+<p class="note">動画を選ぶ → 全員を分析 → 自分の番号を選ぶ<br>最大30秒・4本・送信時合計120MB</p>
 
 <div id="clips"></div>
 <template><article>
@@ -95,7 +95,7 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <select class="condition"><option value="">指定なし（全員の特徴）</option><option value="accel">真横から・加速中</option><option value="side">真横から・一定の速さ</option><option value="other">その他（骨格表示のみ）</option></select></label>
 </details></article></template>
 <div id="actions" hidden>
-<details><summary>画質設定（自動）</summary><select name="mode"><option value="fast">自動（短い動画は精細）</option><option value="detail">精細（全コマ・遠くの走者向け）</option></select></details>
+<details><summary>画質設定（自動）</summary><select name="mode"><option value="fast">自動（短い動画は精細）</option><option value="detail">精細（全コマ・遠くの走者向け）</option></select><label><input id="compact-video" type="checkbox" checked style="min-height:0"> 大きい動画を軽量化して送信</label><p class="note">高容量の短い動画だけ端末内で変換します。変換に時間がかかる場合や、対応していない端末では元の動画で解析します。</p></details>
 <button type="submit">全員を分析する</button>
 <p id="state" role="status"></p></div>
 <details><summary>動画の取り扱い</summary><p class="note">使用許可のある動画を送信してください。元動画は処理後に削除します。結果の再生期限は30分です。</p></details>
@@ -121,7 +121,7 @@ files.onchange=()=>{
  clips.replaceChildren()
  statusBox.textContent=''
  const list=Array.from(files.files)
- files.setCustomValidity(list.length>4||list.reduce((n,f)=>n+f.size,0)>120*1024*1024?'4本、合計120MB以内で選び直してください。':'')
+ files.setCustomValidity(list.length>4||list.reduce((n,f)=>n+f.size,0)>500*1024*1024?'4本、合計500MB以内で選び直してください。':'')
  document.querySelector('#actions').hidden=!files.reportValidity()||!list.length
  if(!files.validity.valid)return
  list.forEach((file,n)=>{
@@ -138,17 +138,85 @@ files.onchange=()=>{
    clips.append(node)
  })
 }
+async function compactVideo(file,preview,force){
+ const noChange={file,fps:0}
+ if(!preview||!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream||!preview.requestVideoFrameCallback)return noChange
+ if(file.size<(force?10:30)*1024*1024)return noChange
+ if(preview.readyState<1&&!preview.error){
+   await new Promise(resolve=>{
+     const finish=()=>{clearTimeout(timer);preview.removeEventListener('loadedmetadata',finish);preview.removeEventListener('error',finish);resolve()}
+     const timer=setTimeout(finish,2500)
+     preview.addEventListener('loadedmetadata',finish);preview.addEventListener('error',finish)
+   })
+ }
+ if(!Number.isFinite(preview.duration)||preview.duration<=0||preview.duration>30||(!force&&preview.duration>15))return noChange
+ const mime=['video/mp4;codecs=avc1.42001f','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))
+ if(!mime)return noChange
+ const video=document.createElement('video'),canvas=document.createElement('canvas')
+ const factor=Math.min(1,960/Math.max(preview.videoWidth,preview.videoHeight))
+ canvas.width=Math.max(2,Math.floor(preview.videoWidth*factor/2)*2)
+ canvas.height=Math.max(2,Math.floor(preview.videoHeight*factor/2)*2)
+ video.muted=true;video.playsInline=true;video.src=preview.src
+ const stream=canvas.captureStream(0),track=stream.getVideoTracks()[0]
+ if(!track||!track.requestFrame){stream.getTracks().forEach(t=>t.stop());return noChange}
+ let recorder,callback,timeout,frames=0,first,last,missed=0,previousFrame
+ const chunks=[]
+ try{
+   recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:2500000})
+   recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
+   const recorded=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=reject})
+   const finished=new Promise((resolve,reject)=>{video.onended=resolve;video.onerror=reject;timeout=setTimeout(()=>reject(Error()),(preview.duration+8)*1000)})
+   recorded.catch(()=>{});finished.catch(()=>{})
+   const draw=(_,meta)=>{
+     if(video.ended)return
+     if(first===undefined)first=meta.mediaTime
+     last=meta.mediaTime
+     if(previousFrame!==undefined)missed+=Math.max(0,meta.presentedFrames-previousFrame-1)
+     previousFrame=meta.presentedFrames;frames++
+     canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height)
+     track.requestFrame();callback=video.requestVideoFrameCallback(draw)
+   }
+   await video.play();recorder.start();callback=video.requestVideoFrameCallback(draw)
+   await finished;recorder.stop();await recorded
+   const fps=(frames+missed-1)/(last-first)
+   if(!Number.isFinite(fps)||fps<12||fps>60.5||missed>Math.max(2,frames*.05)||first>.2||preview.duration-last>.2)return noChange
+   const blob=new Blob(chunks,{type:mime}),ext=mime.startsWith('video/mp4')?'mp4':'webm'
+   if(!blob.size||blob.size>file.size*.8)return noChange
+   return {file:new File([blob],file.name.replace(/\.[^.]+$/,'')+'.'+ext,{type:mime}),fps:fps.toFixed(2)}
+ }catch{return noChange}
+ finally{
+   clearTimeout(timeout);if(callback!==undefined)video.cancelVideoFrameCallback(callback)
+   video.pause();if(recorder&&recorder.state==='recording')recorder.stop()
+   stream.getTracks().forEach(t=>t.stop());video.removeAttribute('src');video.load()
+ }
+}
 form.onsubmit=async e=>{
  e.preventDefault()
  if(btn.disabled)return
  btn.disabled=true
- const body=new FormData(form)
+ const body=new FormData(form),originals=Array.from(files.files)
  files.disabled=true
  let t=0
- const tick=()=>statusBox.textContent='全員の走りを分析中… '+t+++'秒'
+ let stage='動画の準備中… '
+ const tick=()=>statusBox.textContent=stage+t+++'秒'
  tick()
  const timer=setInterval(tick,1000)
  try{
+   const selected=[],enable=body.get('mode')!=='detail'&&document.querySelector('#compact-video').checked
+   const force=originals.reduce((sum,file)=>sum+file.size,0)>120*1024*1024
+   const previews=Array.from(clips.querySelectorAll('video'))
+   body.delete('videos')
+   for(let i=0;i<originals.length;i++){
+     stage='動画を準備中（'+(i+1)+'/'+originals.length+'）… '
+     const item=enable?await compactVideo(originals[i],previews[i],force):{file:originals[i],fps:0}
+     selected.push(item);body.append('videos',item.file)
+     if(item.fps)body.set('compact_fps'+i,item.fps)
+   }
+   if(selected.reduce((sum,item)=>sum+item.file.size,0)>120*1024*1024){
+     clearInterval(timer);files.disabled=btn.disabled=false
+     statusBox.textContent='送信時120MBを超えています。短い動画を選んでください。';return
+   }
+   stage='全員の走りを分析中… '
    const res=await fetch('/analyze',{method:'POST',body})
    if(!res.ok)throw Error()
    const page=await res.text()

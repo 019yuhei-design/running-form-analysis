@@ -228,6 +228,9 @@ class Run:
         self.forward_samples = []
         self.height_samples = []
         self.arm_samples = []
+        self.arm_times = []
+        self.knee_times = []
+        self.elbow_samples = []
 
     def record(self, frame, match):
         pose,xy = match
@@ -244,8 +247,17 @@ class Run:
 
         dx,dy = xy[11:13].mean(0)-xy[23:25].mean(0)
         self.angles.append(math.degrees(math.atan2(abs(dx),-dy)))
-        if min(pose[k].visibility for k in (11,12,13,14,15,16))>=.6:
+        if self.positions[-1][4]<.68 and min(pose[k].visibility for k in (11,12,13,14,15,16))>=.6:
             self.arm_samples.append(((xy[15,0]-xy[11,0])/scale,(xy[16,0]-xy[12,0])/scale))
+            self.arm_times.append(self.times[-1])
+            elbows=[]
+            for j in (11,12):
+                a,b=xy[[j,j+4]]-xy[j+2]
+                norm=np.linalg.norm(a)*np.linalg.norm(b)
+                if norm>1:
+                    elbows.append(math.degrees(math.acos(np.clip(a@b/norm,-1,1))))
+            if len(elbows)==2:
+                self.elbow_samples.append((self.times[-1],*elbows))
         toe_vectors = [xy[j+2,0]-xy[j,0] for j in (29,30)
                        if min(pose[k].visibility for k in (j,j+2))>=.5]
         forward = float(np.median(toe_vectors)/scale) if toe_vectors else None
@@ -260,6 +272,7 @@ class Run:
                 knees.append(math.degrees(math.acos(np.clip(a@b/norm,-1,1))))
         if len(knees)==2:
             self.samples.append(knees)
+            self.knee_times.append(self.times[-1])
 
     def summary(self,condition,hz):
         n = len(self.angles)
@@ -307,7 +320,8 @@ class Run:
                     directional[key]=value
                     direction_method[key]="3D骨格の参考推定"
         # ground_samples already exclude frames where the runner is not side-on.
-        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz) if condition!="other" else {}
+        ground_events=ground_contact_events(self.ground_samples,self.metric_positions,hz) if condition!="other" else []
+        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz,ground_events)
         # A short observed interval fills a missing direction; it cannot replace
         # an existing estimate based on several intervals in a longer run.
         contacts={key:measurement for key,measurement in contacts.items()
@@ -328,7 +342,12 @@ class Run:
         stride_uncertain = stride_disagreement or bool(directional and (
             len(contacts)<2 or any(value["count"]<2 for value in contacts.values())))
         posture = posture_feedback(self.forward_samples, side_view, condition)
-        training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,self.samples,self.arm_samples if side_view else ())
+        side_times={t for t,p in zip(self.times,self.positions) if p[4]<.68} if condition!="other" else set()
+        knees=[(value,t) for value,t in zip(self.samples,self.knee_times) if t in side_times]
+        training = technique_advice(self.foot_samples if side_view else [],self.world_foot_samples,hz,condition,posture,
+                                    [value for value,t in knees],self.arm_samples if condition!="other" else (),
+                                    ground_events=ground_events,ground_feet=self.foot_samples,knee_times=[t for value,t in knees],
+                                    arm_times=self.arm_times,elbow_samples=self.elbow_samples if condition!="other" else ())
         model_height = estimate_model_height(self.height_samples)
         return dict(auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
@@ -381,7 +400,8 @@ def estimate_model_height(samples):
     return round(median,3)
 
 
-def technique_advice(feet,world_feet,hz,condition,posture,knee_samples=(),arm_samples=()):
+def technique_advice(feet,world_feet,hz,condition,posture,knee_samples=(),arm_samples=(),
+                     ground_events=(),ground_feet=(),knee_times=(),arm_times=(),elbow_samples=()):
     """Use visible motion for cues; provide a general drill when observations are insufficient."""
     samples=[f for f in feet if f is not None]
     if len(samples)<hz*1.3:
@@ -409,27 +429,66 @@ def technique_advice(feet,world_feet,hz,condition,posture,knee_samples=(),arm_sa
                 if previous is not None and previous!=side:
                     events.append((b[0],side,b[col]*sign/b[6]))
                 previous=side
+    ground_observations=[]
+    for t,side,i,segment,direction in ground_events:
+        if i<len(ground_feet) and ground_feet[i] is not None:
+            sample=ground_feet[i]
+            ground_observations.append((t,side,sample[1+2*side]*direction/sample[6]))
+    if len(ground_observations)>=4 and len({item[1] for item in ground_observations})==2:
+        events=ground_observations
     contacts=[v for t,side,v in events]
-    intervals=[b[0]-a[0] for a,b in zip(events,events[1:])
-               if a[1]!=b[1] and .13<=b[0]-a[0]<=.65]
+    interval_samples=[(b[0]-a[0],a[0]) for a,b in zip(events,events[1:])
+                      if a[1]!=b[1] and .13<=b[0]-a[0]<=.55]
+    intervals=[value for value,t in interval_samples]
     reach = float(np.mean(np.asarray(contacts)>.35)) if len(contacts)>=4 else None
     variation = float(np.std(intervals)/np.mean(intervals)) if len(intervals)>=4 else None
+    evidence={}
+    if reach is not None and reach>=.6:
+        count=sum(v>.35 for v in contacts)
+        t,_,_=max(events,key=lambda event:event[2])
+        evidence["接地・足を戻す"]=dict(text=f"接地候補{len(contacts)}回のうち{count}回で、足首が腰より前に大きく離れています。",at=round(t,2))
+    if variation is not None and variation>.25 and condition!="accel":
+        low,high=np.percentile(intervals,[10,90])
+        _,t=max(interval_samples)
+        evidence["脚の切り替え・リズム"]=dict(text=f"着地候補間の間隔はおよそ{low:.2f}〜{high:.2f}秒でした。",at=round(t,2))
     knee_gap = None
     if len(knee_samples)>=max(12,hz):
         low,high=np.percentile(knee_samples,[10,90],axis=0)
         spans=high-low
         if min(spans)>=20:
             knee_gap=float(spans[0]-spans[1])
+            if abs(knee_gap)>=15:
+                side=int(knee_gap>0)
+                at=round(knee_times[int(np.argmin(np.asarray(knee_samples)[:,side]))],2) if len(knee_times)==len(knee_samples) else None
+                evidence["左右の脚の動き"]=dict(text=f"膝の曲げ伸ばしの幅は左約{spans[0]:.0f}°、右約{spans[1]:.0f}°。映像上で約{abs(knee_gap):.0f}°の差が見えます。",at=at)
     arm_gap=None
     if len(arm_samples)>=max(12,hz):
         low,high=np.percentile(arm_samples,[10,90],axis=0)
         spans=high-low
         if min(spans)>.25 and abs(spans[0]-spans[1])>.25:
             arm_gap=float(spans[0]-spans[1])
-    return choose_training(reach,variation,knee_gap,condition,posture,len(contacts)>=4,arm_gap)
+            side=int(arm_gap>0)
+            at=round(arm_times[int(np.argmax(np.asarray(arm_samples)[:,side]))],2) if len(arm_times)==len(arm_samples) else None
+            difference=100*(1-min(spans)/max(spans))
+            evidence["腕と脚の連動"]=dict(text=f"映像上で片方の腕の前後の振り幅が、もう片方より約{difference:.0f}%小さく見えます。",at=at)
+    elbow_extension=None
+    if len(elbow_samples)>=max(12,hz):
+        angles=np.asarray(elbow_samples,float)
+        extended=angles[:,1:]>150
+        ratios=extended.mean(axis=0)
+        side=int(np.argmax(ratios))
+        if ratios[side]>=.55:
+            elbow_extension="左" if side==0 else "右"
+            at=round(float(angles[np.argmax(angles[:,side+1]),0]),2)
+            evidence["腕振り・肘の動き"]=dict(text=f"{elbow_extension}肘が大きく伸びた姿勢が、読み取れたコマの約{ratios[side]*100:.0f}%に見られました。",at=at)
+    result=choose_training(reach,variation,knee_gap,condition,posture,len(contacts)>=4,arm_gap,elbow_extension)
+    for plan in result:
+        if plan["title"] in evidence:
+            plan["evidence"]=evidence[plan["title"]]
+    return result
 
 
-def choose_training(reach,variation,knee_gap,condition,posture,has_contacts,arm_gap=None):
+def choose_training(reach,variation,knee_gap,condition,posture,has_contacts,arm_gap=None,elbow_extension=None):
     """Choose only the drills related to the user's observed features."""
     candidates=[]
     def add(priority,**drill):
@@ -472,6 +531,15 @@ def choose_training(reach,variation,knee_gap,condition,posture,has_contacts,arm_
             amount="腕振り10秒を2回。交互マーチ10mを1〜2本。",
             strength="四つんばいで反対の腕と脚を伸ばし戻す（左右5回程度）。",
             check="横から撮り、左右で腕が止まっていないか、肩がすくまないか確認。")
+    elif elbow_extension is not None:
+        add(77,title="腕振り・肘の動き",observation=f"{elbow_extension}肘が伸びたままに見える場面が多くあります。",
+            cue="肩をリラックスし、肘が自然に曲がった状態で腕を前後に運ぼう。",
+            muscles="肩周り・背中・体幹",
+            drill="その場のゆっくり腕振り → 軽いラン",
+            how="肩の力を抜き、肘を楽に曲げて前後に振ります。",
+            amount="腕振り10秒を2回。軽いラン10mを1〜2本。",
+            strength="四つんばいで反対の腕と脚を伸ばす（左右5回程度）。",
+            check="次の動画で、腕が力まず前後に動いているか確認。")
     if posture.get("label")=="上体が後ろに傾き気味":
         add(75,title="上体・姿勢",observation=posture["message"],
             cue="胸を反らせすぎず、頭から腰を自然に伸ばそう。",
@@ -530,6 +598,11 @@ def choose_training(reach,variation,knee_gap,condition,posture,has_contacts,arm_
             ["肩を下げてリラックスし、肘を楽に曲げる。","左右の腕を自然に前後へ振る。","交互に膝を上げ、反対側の腕の動きを合わせる。"],
             "軽い加速中も同じタイミングで腕を動かす。",
             "肩をすくめたり、腕を体の前で大きく交差させたりしない。"),
+        "腕振り・肘の動き":(
+            "腕を力まず動かす感覚を練習し、走るときの腕と上体のバランスを確認します。",
+            ["肩の力を抜いて立ち、肘を楽に曲げる。","片方ずつ自然な幅で腕を前後に振る。","左右交互の腕振りを保ち、歩きから軽いランへ移る。"],
+            "軽い加速でも肩がすくまないよう、自然な腕振りを試す。",
+            "肘を決まった角度に固定せず、無理に大きく振らない。"),
         "上体・姿勢":(
             "上体を無理なく支える姿勢と、加速時に自然に起きる動きを確認します。",
             ["壁に手を軽く添えて姿勢を整える。","片方ずつ膝を小さく前に運ぶ。","壁から離れ、姿勢を保ったまま歩きから軽いランへ。"],
@@ -784,10 +857,10 @@ def directional_disagreement(directional):
     return bool(left and right and abs(left-right)>.35 and max(left,right)>1.45*min(left,right))
 
 
-def confirmed_contact_distances(feet,positions,hz):
-    """Measure between consecutive planted feet in camera-stabilized coordinates."""
+def ground_contact_events(feet,positions,hz):
+    """Find candidate planted-foot frames in camera-stabilized coordinates."""
     if hz<12:
-        return {}
+        return []
     events=[]
     for i in range(1,min(len(feet),len(positions))):
         previous,current=feet[i-1:i+1]
@@ -818,7 +891,12 @@ def confirmed_contact_distances(feet,positions,hz):
         if events and events[-1][1]==side and events[-1][3]==q[4] and current[0]-events[-1][0]<.18:
             continue
         events.append((previous[0],side,i-1,q[4],float(np.sign(current[7]))))
+    return events
 
+def confirmed_contact_distances(feet,positions,hz,events=None):
+    """Measure between consecutive planted feet in camera-stabilized coordinates."""
+    if events is None:
+        events=ground_contact_events(feet,positions,hz)
     lengths={0:[],1:[]}
     for a,b in zip(events,events[1:]):
         t0,side,i,segment,direction=a
@@ -1219,6 +1297,8 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
         def size(limit):
             return tuple(max(2,int(n*min(1,limit/max(w,h)))//2*2) for n in (w,h))
         shape = size(720)
+        motion_shape=size(480)
+        motion_scale=np.asarray(shape,float)/motion_shape
         out = cv2.VideoWriter(outpath,cv2.VideoWriter_fourcc(*"mp4v"),fps/step,shape)
         if not out.isOpened():
             raise RuntimeError()
@@ -1248,19 +1328,19 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                 poses = detected.pose_landmarks
                 worlds = getattr(detected,"pose_world_landmarks",[])
                 track_frame(runs,poses,frame,count*step/fps,group)
-                gray = cv2.cvtColor(frame,cv2.COLOR_BGR2GRAY)
+                gray = cv2.cvtColor(cv2.resize(frame,motion_shape),cv2.COLOR_BGR2GRAY)
                 if previous_gray is not None:
                     shift = background_shift(previous_gray,gray,previous_mask)
                     if shift is None:
                         camera_segment += 1
                         camera_offset[:] = 0
                     else:
-                        camera_offset += shift
+                        camera_offset += shift*motion_scale
                 mask = np.full(gray.shape,255,np.uint8)
                 for pose in poses:
-                    points = np.asarray([(p.x*shape[0],p.y*shape[1]) for p in pose])
-                    x0,y0 = np.clip(points.min(axis=0)-15,0,[shape[0]-1,shape[1]-1]).astype(int)
-                    x1,y1 = np.clip(points.max(axis=0)+15,0,[shape[0]-1,shape[1]-1]).astype(int)
+                    points = np.asarray([(p.x*motion_shape[0],p.y*motion_shape[1]) for p in pose])
+                    x0,y0 = np.clip(points.min(axis=0)-10,0,[motion_shape[0]-1,motion_shape[1]-1]).astype(int)
+                    x1,y1 = np.clip(points.max(axis=0)+10,0,[motion_shape[0]-1,motion_shape[1]-1]).astype(int)
                     mask[y0:y1+1,x0:x1+1]=0
                 previous_gray,previous_mask = gray,mask
                 for run in runs:

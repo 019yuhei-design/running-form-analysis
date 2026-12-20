@@ -112,6 +112,11 @@ class Tests(unittest.TestCase):
         for plan in [reach[0],rhythm[0],asymmetry[0],arm[0]]:
             self.assertEqual(len(plan["practice_steps"]),3)
             self.assertTrue(plan["why"] and plan["transfer"] and plan["avoid"])
+        elbows=[(i/20,160,95) for i in range(30)]
+        result=technique_advice([],[],20,"side",posture,elbow_samples=elbows)
+        self.assertEqual(result[0]["title"],"腕振り・肘の動き")
+        self.assertIn("100%",result[0]["evidence"]["text"])
+        self.assertIsNotNone(result[0]["evidence"]["at"])
 
     def test_background_pan(self):
         import cv2
