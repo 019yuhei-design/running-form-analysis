@@ -15,7 +15,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 OUTPUT_DIR = os.path.join(BASE_DIR, "private")
 
-ALLOWED_EXTS = {".mp4", ".mov", ".m4v", ".avi", ".mkv"}
+ALLOWED_EXTS = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -209,6 +209,22 @@ def analyze():
                 tmp = str(Path(folder)/"temp.mp4")
                 f.save(src)
                 begin,cpu = time.monotonic(),time.process_time()
+                compact_fps=request.form.get(f"compact_fps{i}")
+                if compact_fps:
+                    try:
+                        rate=float(compact_fps)
+                        if not 12<=rate<=60.5:
+                            raise ValueError()
+                    except ValueError:
+                        raise ValueError("軽量化した動画のコマ数を確認できません。元の動画で再試行してください。")
+                    # Browser recorders produce variable-timestamp media. Normalize
+                    # its frame rate so OpenCV can use consistent landing times.
+                    normalized=str(Path(folder)/"normalized.mp4")
+                    subprocess.run([shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe(),
+                        "-loglevel","error","-i",src,"-t","30","-vf",f"fps={rate:.2f}",
+                        "-c:v","libx264","-preset","ultrafast","-threads","1","-pix_fmt","yuv420p","-an",normalized],
+                        timeout=max(.01,deadline-time.monotonic()),check=True)
+                    src=normalized
                 metrics = analysis.analyze_video(src,tmp,None,start,request.form.get(f"condition{i}"),deadline,
                                                  request.form.get("mode")!="detail")
                 subprocess.run([shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe(),
