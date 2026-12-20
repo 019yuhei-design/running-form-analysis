@@ -242,6 +242,10 @@ class Tests(unittest.TestCase):
         self.assertEqual(partial["left_to_right"]["start"],0)
         self.assertEqual(partial["left_to_right"]["end"],.25)
         self.assertEqual(confirmed_contact_distances(feet[:6],positions[:6],20),{})
+        missed=feet[:5]+[None]*5+feet[10:17]
+        after_gap=confirmed_contact_distances(missed,positions[:17],20)
+        self.assertEqual(after_gap["left_to_right"]["value"],1.5)
+        self.assertEqual(after_gap["left_to_right"]["start"],.5)
         # The same contact pattern cannot imply 2.7m in a sixth of a second.
         fast_feet=[(t/1.5,lx*1.8,ly,rx*1.8,ry,s,torso,fwd,y)
                    for t,lx,ly,rx,ry,s,torso,fwd,y in feet]
@@ -250,6 +254,16 @@ class Tests(unittest.TestCase):
         # A foot moving vertically is not a stationary ground contact.
         airborne=[sample[:-1]+(i*20,) for i,sample in enumerate(feet)]
         self.assertEqual(confirmed_contact_distances(airborne,positions,20),{})
+        # A brief side view should still be usable inside a mostly oblique clip.
+        from analysis import Run
+        run=Run(1,(.5,.5),0)
+        run.times=[sample[0] for sample in feet]
+        run.angles=[10]*len(feet)
+        run.positions=[(0,0,50,.2,.4 if i<7 else .9) for i in range(len(feet))]
+        run.ground_samples=feet[:7]+[None]*(len(feet)-7)
+        run.metric_positions=positions
+        self.assertEqual(run.summary(None,20)["directional"],{"left_to_right":1.5})
+        self.assertEqual(run.summary("other",20)["directional"],{})
         self.assertEqual(confirmed_contact_distances(feet,[(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(positions)],20),{})
         self.assertEqual(confirmed_contact_distances(feet,[None]*len(positions),20),{})
 
