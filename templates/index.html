@@ -1,164 +1,55 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>走り方分析アプリ｜sprint navi（スプナビ）</title>
-    <link rel="icon" type="image/png" sizes="192x192" href="/static/sprint-navi-192.png">
-    <link rel="apple-touch-icon" href="/static/sprint-navi-192.png">
-    <link rel="manifest" href="/static/sprint-navi.webmanifest">
-    <meta name="description" content="スプナビは陸上・短距離走の走り方を動画で分析できるAIフォーム分析アプリ。ストライドや姿勢を推定し、走りの改善点と練習メニューを提案します。スマホ・PC対応。">
-    <meta name="keywords" content="ランニングフォーム解析,走り方分析,ランニング,陸上競技,フォームチェック,動画解析">
-    <link rel="canonical" href="https://sprintnavi.onrender.com/">
-    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"sprint navi","alternateName":["スプナビ","スプリントナビ"],"url":"https://sprintnavi.onrender.com/","inLanguage":"ja"}</script>
-    <meta name="robots" content="index,follow">
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="走り方分析アプリ｜sprint navi（スプナビ）">
-    <meta property="og:description" content="短距離走のフォーム、ストライド、改善点を動画から分析。スマホ・PCで使える走り方分析アプリ。">
-    <meta property="og:url" content="https://sprintnavi.onrender.com/">
-    <meta property="og:image" content="https://sprintnavi.onrender.com/static/examples/skeleton.webp">
-    <meta name="theme-color" content="#0a192b">
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f1f5f8;color:#132c44;font:16px/1.6 system-ui,sans-serif}
-main{max-width:1000px;margin:auto;padding:22px 14px 56px}
-h1{letter-spacing:-1.4px;font:italic 900 29px Arial;margin:0 0 20px}h1 span{color:#00765e}
-form{background:white;padding:clamp(14px,4vw,30px);border-radius:20px;box-shadow:0 6px 32px #0c31500a}
-h2{font-size:20px;margin:0 0 12px}p{margin:10px 0}.note,summary{font-size:14px;color:#486179}
-button,select,input{font:inherit;cursor:pointer;max-width:100%;min-height:46px}
-select,input[type=file]{width:100%;border:1px solid #c9d6df;padding:9px;border-radius:12px;background:white;color:inherit}
-input::file-selector-button,button{background:#12324c;color:white;border:none;font-weight:700;border-radius:10px;padding:10px 14px}
-input::file-selector-button{margin-right:10px}
-button[type=submit]{background:#00765e;width:100%;padding:15px}
-article{border-top:1px solid #dae4eb;margin-top:18px;padding-top:16px}
-h3{margin:0 0 10px;overflow-wrap:anywhere;font-size:17px}
-section{position:relative;background:#101d29;border-radius:12px;overflow:hidden}
-video{width:100%;display:block;cursor:crosshair}
-i{position:absolute;transform:translate(-50%,-50%);pointer-events:none;width:34px;height:34px;border:3px solid white;box-shadow:0 0 0 4px #00ab79;border-radius:50%}
-input[type=range]{accent-color:#00765e;width:100%;margin:0}
-.lanes{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:8px}
-.lanes button{background:#e9eff4;color:#243b51;padding:4px;font-size:14px}
-canvas{width:100%;display:block;border-radius:7px;margin-bottom:4px}
-.lanes [aria-pressed=true]{background:#00765e;color:white;outline:2px solid #00765e}
-[role=status]{color:#006550;font-weight:700}
-label{display:block;font-weight:650;margin:14px 0 6px}summary{cursor:pointer;padding:14px 0}
-.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin-bottom:10px}.keys button{padding:10px 0;font-size:20px}.keys button:hover{background:#00765e}button:disabled{opacity:.6}.mast{display:flex;justify-content:space-between;align-items:center;margin:0 0 22px}.mast h1{margin:0;font-size:28px}.mast a{color:#9ff5db;font-weight:bold;text-decoration:none}
-body{background:#0a192b;color:#f1f7fc}
-h1 span{color:#51eac3}
-.hero{padding:16px 4px 30px;border-bottom:1px solid #29445d;margin-bottom:22px;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:26px}
-.hero-visual{margin:0;border:1px solid #29465c;border-radius:18px;overflow:hidden;background:#102c43}
-.hero-visual img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain}
-.hero-visual figcaption{font-size:13px;color:#c1d5e5;padding:10px 14px}
-.hero-cta{display:inline-block;text-decoration:none;color:#072d26;background:#51eac3;font-weight:800;padding:13px 22px;border-radius:10px;margin:14px 0 0}
-.example-section{margin:28px 0;padding:0;background:transparent;border-radius:0;overflow:visible}
-.example-section h2{font-size:24px}.example-section>p{color:#b6cedd;font-size:14px}
-.examples-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.example-card{margin:0;min-width:0;background:#153047;border:1px solid #325267;border-radius:16px;overflow:hidden;padding:14px}
-.example-card.wide{grid-column:1/-1}
-.example-card img{width:100%;height:auto;display:block;border-radius:10px}
-.example-card h3{font-size:17px;color:#e9f7fd;margin:0 0 12px}.example-card figcaption{font-size:13px;color:#c2d9e7;margin:9px 0 0}
-.example-card a:focus-visible,.hero-cta:focus-visible{outline:3px solid #62e6cf}
-@media(max-width:650px){.hero{grid-template-columns:1fr;gap:18px;padding-top:5px}.hero-visual{max-width:460px}.hero h2{font-size:36px}.examples-grid{grid-template-columns:1fr}.example-card.wide{grid-column:auto}.example-section h2{font-size:21px}}
-.hero .eyebrow{font:700 12px Arial;letter-spacing:2.3px;color:#51eac3;margin:0 0 14px}
-.hero h2{font-size:clamp(32px,7vw,52px);line-height:1.3;letter-spacing:-1.6px;margin:0 0 14px;font-weight:900}
-.hero p{color:#c1d5e5}.hero-tags{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}.hero-tags span{font-size:13px;border:1px solid #34546c;padding:6px 10px;border-radius:40px;color:#d8ebf5}
-body>main>form{color:#12324c;border-radius:16px;padding:clamp(18px,4vw,28px)}
-body>main>form button[type=submit]{background:#00765e;font-size:17px}
-body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
-@media(max-width:380px){.mast h1{font-size:24px}.mast a{font-size:14px}}
-</style></head>
-<body><main>
-<header class="mast"><h1>sprint <span>navi</span> <small style="font:700 14px system-ui,sans-serif;letter-spacing:0;white-space:nowrap">（スプナビ）</small></h1><a href="/guide">使い方 ↗</a></header>
-<div class="hero"><div>
-<p class="eyebrow">SPRINT FORM ANALYSIS</p>
-<h2>走りを知って、<br>もっと速く。</h2>
-<p>短距離走の走り方分析アプリ。動画からAIがフォームをチェックし、改善点と練習メニューを提案します。</p>
-<div class="hero-tags"><span>骨格追跡</span><span>改善ポイント</span><span>走りの記録</span></div>
-<a class="hero-cta" href="#analyze-form">動画を分析する ↓</a>
-</div>
-<figure class="hero-visual">
-<img src="{{url_for('static',filename='examples/runner.webp')}}" width="329" height="247" alt="実際の短距離走の動画に黄色の骨格線と走者番号を重ねた解析例">
-<figcaption>実際の解析画面から · 走者の骨格とフォームを確認</figcaption>
-</figure></div>
-<form id="analyze-form" action="/analyze" method="POST" enctype="multipart/form-data">
-<h2>動画で走りを分析する</h2>
-<input id="videos" name="videos" type="file" accept="video/*" multiple required>
-<p class="note">動画を選ぶ → 全員を分析 → 自分の番号を選ぶ<br>最大30秒・4本・合計120MB</p>
-
-<div id="clips"></div>
-<template><article>
-<h3></h3>
-<details><summary>設定を変更（開始位置・区間）</summary>
-<video playsinline muted preload="auto"></video>
-<div class="note">開始位置　<output>0.0</output> 秒</div>
-<input type="range" min="0" step=".01" value="0" aria-label="開始位置">
-<label>撮影した区間
-<select class="condition"><option value="">指定なし（全員の特徴）</option><option value="accel">真横から・加速中</option><option value="side">真横から・一定の速さ</option><option value="other">その他（骨格表示のみ）</option></select></label>
-</details></article></template>
-<div id="actions" hidden>
-<details><summary>画質設定（高速）</summary><select name="mode"><option value="fast">高速（約30コマ/秒まで）</option><option value="detail">精細（全コマ・遠くの走者向け）</option></select></details>
-<button type="submit">全員を分析する</button>
-<p id="state" role="status"></p></div>
-<details><summary>動画の取り扱い</summary><p class="note">使用許可のある動画を送信してください。元動画は処理後に削除します。結果の再生期限は30分です。</p></details>
-</form>
-<section class="example-section" aria-label="解析結果の紹介">
-<h2>分析すると、こんなことがわかる</h2>
-<p>実際の解析をもとにしたサンプルです。画像を押すと拡大して確認できます。</p>
-<div class="examples-grid">
-<figure class="example-card wide"><h3>01　動きの流れを骨格で見る</h3><a href="{{url_for('static',filename='examples/skeleton.webp')}}" target="_blank" rel="noopener"><img src="{{url_for('static',filename='examples/skeleton.webp')}}" width="900" height="430" loading="lazy" alt="走行中の3つの場面から取り出した骨格の動き"></a><figcaption>脚の切り替えや腕振り、上体の姿勢を動画で振り返れます。</figcaption></figure>
-<figure class="example-card"><h3>02　ストライド・前傾の結果</h3><a href="{{url_for('static',filename='examples/result.webp')}}" target="_blank" rel="noopener"><img src="{{url_for('static',filename='examples/result.webp')}}" loading="lazy" alt="ストライドのAI参考値、身長補正、上体の前傾を表示した実際の結果カード"></a><figcaption>走者ごとに歩幅を推定。身長による補正もできます。</figcaption></figure>
-<figure class="example-card"><h3>03　自分に合った練習メニュー</h3><a href="{{url_for('static',filename='examples/training.webp')}}" target="_blank" rel="noopener"><img src="{{url_for('static',filename='examples/training.webp')}}" loading="lazy" alt="接地・足の戻し方を課題とした個別練習の実際の結果カード"></a><figcaption>観察した特徴に応じた練習、手順、回数、次回のチェックポイントを確認。</figcaption></figure>
-</div>
-</section>
-{% include 'feedback.html' %}
-{% include 'registry.html' %}</main>
-<script>
-const form=document.querySelector('form[action="/analyze"]'), files=document.querySelector('#videos'),
-clips=document.querySelector('#clips'), statusBox=document.querySelector('#state'), btn=form.querySelector('[type=submit]')
-let urls=[]
-files.onchange=()=>{
- urls.forEach(url=>URL.revokeObjectURL(url))
- urls=[]
- clips.replaceChildren()
- statusBox.textContent=''
- const list=Array.from(files.files)
- files.setCustomValidity(list.length>4||list.reduce((n,f)=>n+f.size,0)>120*1024*1024?'4本、合計120MB以内で選び直してください。':'')
- document.querySelector('#actions').hidden=!files.reportValidity()||!list.length
- if(!files.validity.valid)return
- list.forEach((file,n)=>{
-   const node=document.querySelector('template').content.cloneNode(true)
-   const get=s=>node.querySelector(s)
-   const v=get('video'),slider=get('input'),clock=get('output')
-   get('h3').textContent=file.name
-   get('select').name='condition'+n
-   slider.name='start'+n
-   v.onloadedmetadata=()=>{slider.max=Math.max(0,v.duration-.05)}
-   slider.oninput=()=>{clock.value=(+slider.value).toFixed(2);v.currentTime=+slider.value}
-   v.src=URL.createObjectURL(file)
-   urls.push(v.src)
-   clips.append(node)
- })
-}
-form.onsubmit=async e=>{
- e.preventDefault()
- if(btn.disabled)return
- btn.disabled=true
- const body=new FormData(form)
- files.disabled=true
- let t=0
- const tick=()=>statusBox.textContent='全員の走りを分析中… '+t+++'秒'
- tick()
- const timer=setInterval(tick,1000)
- try{
-   const res=await fetch('/analyze',{method:'POST',body})
-   if(!res.ok)throw Error()
-   const page=await res.text()
-   clearInterval(timer)
-   urls.forEach(url=>URL.revokeObjectURL(url))
-   document.open();document.write(page);document.close()
- }catch{
-   clearInterval(timer);files.disabled=btn.disabled=false
-   statusBox.textContent='送信できませんでした。通信環境や動画サイズを確認して再試行してください。'
- }
-}
-</script></body></html>
-
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102c32">
+  <meta name="description" content="陸上競技の動画で選手を指定し、真横からの追尾映像を作成するRunView。">
+  <title>RunView | 陸上動画・横追尾</title>
+  <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
+</head>
+<body>
+  <header class="header">
+    <a class="brand" href="/" aria-label="RunView ホーム"><span class="brand-icon" aria-hidden="true">▶</span><span>Run<span>View</span></span></a>
+    <a class="guide-link" href="#instructions">使い方</a>
+  </header>
+  <main>
+    <section class="intro">
+      <div><h1>選手を、真横から追う。</h1><p>陸上の練習・レース動画を、中継のような横追尾映像へ。</p></div>
+      <span class="format">最大8人 · 60fps</span>
+    </section>
+    <div class="workspace">
+      <section class="panel video-panel" aria-labelledby="video-title">
+        <div class="panel-head"><h2 id="video-title">動画</h2><label class="file-button" for="file">動画を選択</label><input class="sr-only" id="file" type="file" accept="video/*,.mp4,.mov,.m4v,.avi,.mkv,.webm"></div>
+        <div id="stage" class="stage">
+          <div id="empty" class="empty"><div class="camera-icon" aria-hidden="true"><span></span></div><strong>走っている動画を選んでください</strong><span>スマホやPCに保存した動画に対応</span></div>
+          <video id="sourceVideo" playsinline preload="metadata" hidden></video>
+          <canvas id="overlay" hidden aria-label="選手の全身を囲む"></canvas>
+        </div>
+        <div class="transport"><button class="transport-button" id="play" type="button" disabled aria-label="再生">▶</button><input id="timeline" type="range" min="0" max="1" value="0" step=".01" disabled aria-label="再生位置"><span id="time">0:00 / 0:00</span></div>
+        <p class="hint" id="videoHint">動画を選択すると、ここで選手を指定できます。</p>
+      </section>
+      <section class="panel settings" aria-labelledby="settings-title">
+        <h2 id="settings-title">選手と生成方法</h2>
+        <div class="label-row"><label>選手を指定</label><span id="count" class="muted">0 / 8人</span></div>
+        <div id="runners" class="runners" aria-label="選手を選択"></div>
+        <p class="hint">番号を選んで、動画内の選手の全身を指やマウスで囲みます。</p>
+        <div class="selection-actions"><button type="button" id="next" class="secondary" disabled>次の選手を指定</button><button type="button" id="clear" class="text-button" disabled>指定を解除</button></div>
+        <fieldset class="fieldset"><legend>出力対象</legend><label class="choice"><input type="radio" name="scope" value="all" checked><span>登録した全員</span></label><label class="choice"><input type="radio" name="scope" value="one"><span id="oneLabel">選手1だけ</span></label></fieldset>
+        <fieldset class="fieldset"><legend>映像の種類</legend><label class="choice mode"><input type="radio" name="mode" value="natural" checked><span><strong>真横ビュー生成</strong><small>実写の走りを横向きに合成・60fps</small></span></label><label class="choice mode"><input type="radio" name="mode" value="broadcast"><span><strong>実写追尾</strong><small>元の映像を選手に合わせて補正</small></span></label></fieldset>
+        <button type="button" id="generate" class="primary" disabled>動画を生成する <span aria-hidden="true">→</span></button>
+        <p id="message" class="message" aria-live="polite">最初に動画を選択してください。</p>
+        <div id="progressBox" class="progress-box" hidden><div class="progress-info"><span id="stageLabel">準備中</span><span id="percent">0%</span></div><progress id="progress" max="100" value="0"></progress></div>
+      </section>
+    </div>
+    <section class="panel result" id="resultPanel" hidden aria-labelledby="resultTitle">
+      <div class="panel-head"><h2 id="resultTitle">生成した動画</h2><a id="download" class="file-button" download="runview.mp4">MP4で保存</a></div>
+      <video id="resultVideo" controls playsinline></video>
+      <p id="resultNote" class="hint"></p>
+    </section>
+    <section id="instructions" class="howto"><h2>使い方</h2><ol><li><strong>動画を選ぶ</strong><span>選手が映っている練習・レース動画を開きます。</span></li><li><strong>選手を指定する</strong><span>横向きに映る位置で全身を囲みます。複数の時点で指定すると追跡を補助できます。</span></li><li><strong>動画を生成する</strong><span>選んだ1人だけ、または登録した全員の映像を作成できます。</span></li></ol><p class="footnote">真横ビューは実写の短い走行区間を繰り返して合成する機能です。映像全体の正確な動作を分析する場合は元動画をご確認ください。動画は処理用の一時ファイルとして扱われます。</p></section>
+  </main>
+  <footer>RunView</footer>
+  <script src="{{ url_for('static',filename='app.js') }}" defer></script>
+</body>
+</html>

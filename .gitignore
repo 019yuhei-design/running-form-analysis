@@ -1,5 +1,6 @@
-uploads/
-private/
 __pycache__/
-references.json
-.env
+*.pyc
+*.mp4
+*.mov
+*.zip
+*.log
