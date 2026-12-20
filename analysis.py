@@ -278,7 +278,8 @@ class Run:
         clear=[p[4]<.48 and p[2]>=30 for p in self.positions]
         clear_feet=[f if ok else None for f,ok in zip(self.foot_samples,clear)]
         clear_metric=[p if ok else None for p,ok in zip(self.metric_positions,clear)]
-        side_reference=integrated_contact_distances(clear_feet,clear_metric,hz) if side_view else {}
+        # A useful side-on section can exist even when the rest of the clip is oblique.
+        side_reference=integrated_contact_distances(clear_feet,clear_metric,hz) if condition!="other" else {}
         overall=integrated_contact_distances(self.foot_samples,self.metric_positions,hz) if side_view else {}
         if len(side_reference)==2:
             directional=dict(side_reference)
@@ -305,7 +306,8 @@ class Run:
                 if key not in directional:
                     directional[key]=value
                     direction_method[key]="3D骨格の参考推定"
-        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz) if side_view else {}
+        # ground_samples already exclude frames where the runner is not side-on.
+        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz) if condition!="other" else {}
         # A short observed interval fills a missing direction; it cannot replace
         # an existing estimate based on several intervals in a longer run.
         contacts={key:measurement for key,measurement in contacts.items()
@@ -813,7 +815,7 @@ def confirmed_contact_distances(feet,positions,hz):
         if abs(x1-x0)*scale/dt>2.4 or abs(y1-y0)*scale/dt>3.0 or max(p[2],q[2])>1.25*min(p[2],q[2]):
             continue
         # Consecutive stable frames belong to the same contact, not extra steps.
-        if events and events[-1][1]==side and events[-1][3]==q[4] and current[0]-events[-1][0]<.65:
+        if events and events[-1][1]==side and events[-1][3]==q[4] and current[0]-events[-1][0]<.18:
             continue
         events.append((previous[0],side,i-1,q[4],float(np.sign(current[7]))))
 
