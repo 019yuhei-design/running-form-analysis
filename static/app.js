@@ -10,6 +10,14 @@
   const scope=()=>document.querySelector('input[name="scope"]:checked').value;
   const quality=()=>document.querySelector('input[name="quality"]:checked').value;
   const chosen=()=>candidates.filter((_,i)=>selected.has(i));
+  function autoSelect(){
+    selected.clear();
+    if(scope()==='multi'){candidates.forEach((_,i)=>selected.add(i));return;}
+    if(!candidates.length)return;
+    let best=0;
+    candidates.forEach((person,index)=>{if((person.score||0)>(candidates[best].score||0))best=index;});
+    selected.add(best);
+  }
   const timeLabel=value=>{const s=Math.max(0,Math.floor(value||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
   function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
   function update(){
@@ -107,29 +115,47 @@
 
   async function detectPeople(thorough=false){
     if(!file||video.readyState<2||busy||detecting)return;
-    video.pause();manual=false;detecting=true;const serial=++sequence;const at=video.currentTime;
+    video.pause();manual=false;detecting=true;const serial=++sequence;let at=video.currentTime;
     const keep=thorough?chosen().filter(person=>Math.abs(person.time-at)<.16):[];
     resetCandidates();$('videoHint').textContent='この場面に映る選手を探しています…';message('選手を自動検出中…');update();
     try{
-      const image=document.createElement('canvas');const ratio=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight));
-      image.width=Math.round(video.videoWidth*ratio);image.height=Math.round(video.videoHeight*ratio);
-      image.getContext('2d').drawImage(video,0,0,image.width,image.height);
-      const blob=await new Promise(resolve=>image.toBlob(resolve,'image/jpeg',.8));
-      const form=new FormData();form.append('frame',blob,'frame.jpg');if(thorough===true)form.append('thorough','1');
-      const response=await fetch('/api/detect',{method:'POST',body:form});const data=await response.json();
-      if(!response.ok)throw new Error(data.error||'選手を検出できませんでした。');
+      async function recognize(expanded){
+        const image=document.createElement('canvas');const ratio=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight));
+        image.width=Math.round(video.videoWidth*ratio);image.height=Math.round(video.videoHeight*ratio);
+        image.getContext('2d').drawImage(video,0,0,image.width,image.height);
+        const blob=await new Promise(resolve=>image.toBlob(resolve,'image/jpeg',.8));
+        const form=new FormData();form.append('frame',blob,'frame.jpg');if(expanded)form.append('thorough','1');
+        const response=await fetch('/api/detect',{method:'POST',body:form});const data=await response.json();
+        if(!response.ok)throw new Error(data.error||'選手を検出できませんでした。');return data;
+      }
+      function seekTo(time){return new Promise((resolve,reject)=>{
+        if(Math.abs(video.currentTime-time)<.05){resolve();return;}
+        let timer;const done=()=>{clearTimeout(timer);video.removeEventListener('seeked',done);resolve();};
+        video.addEventListener('seeked',done,{once:true});timer=setTimeout(()=>{video.removeEventListener('seeked',done);reject(new Error('動画の場面を読み込めませんでした。'));},4000);video.currentTime=time;
+      });}
+      let data=await recognize(thorough===true);
+      if(!data.people.length&&!thorough&&video.duration>1){
+        // Only scan neighbouring scenes when the chosen frame contains no
+        // person, avoiding extra work for the usual case.
+        for(const fraction of [.65,.25]){
+          if(serial!==sequence)return;
+          const time=video.duration*fraction;if(Math.abs(time-at)<.2)continue;
+          $('videoHint').textContent='別の場面から選手を探しています…';await seekTo(time);
+          at=video.currentTime;data=await recognize(false);if(data.people.length)break;
+        }
+      }
       if(serial!==sequence)return;
       const sx=video.videoWidth/data.width,sy=video.videoHeight/data.height;
-      candidates=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),skeleton:person.skeleton?.map(([x,y,visibility])=>[x*sx,y*sy,visibility]),time:at}));
+      candidates=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),skeleton:person.skeleton?.map(([x,y,visibility])=>[x*sx,y*sy,visibility]),score:person.score,time:at}));
       reference=at;
       for(const old of keep){
         let best=-1,score=.35;
         candidates.forEach((person,index)=>{const a=old.box,b=person.box;const overlap=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));const iou=overlap/Math.max(1,a[2]*a[3]+b[2]*b[3]-overlap);if(iou>score){score=iou;best=index;}});
         if(best>=0)selected.add(best);
       }
-      if(candidates.length===1)selected.add(0);
-      $('videoHint').textContent=candidates.length?`${candidates.length}人を検出しました。骨格線の番号をタップして選びます。`:'選手が見つかりません。別の場面で再検出するか、手動で囲んでください。';
-      message(candidates.length?'選手をタップして生成対象を選びます。':'手動で選手を囲むこともできます。');
+      if(!selected.size)autoSelect();
+      $('videoHint').textContent=candidates.length?`${candidates.length}人を認識しました。番号から選択を変更できます。`:'選手が見つかりません。手動で囲むか別の場面を選んでください。';
+      message(candidates.length?`AIが${selected.size}人を自動選択しました。そのまま生成できます。`:'選手を認識できませんでした。');
     }catch(error){if(serial===sequence){message(error.message,true);$('videoHint').textContent='別の場面で再検出するか、手動で囲んでください。';}}
     finally{if(serial===sequence){detecting=false;update();}}
   }
@@ -157,7 +183,7 @@
   canvas.addEventListener('pointercancel',()=>{drawing=null;draw();});
   $('all').addEventListener('click',()=>{document.querySelector('input[name="scope"][value="multi"]').checked=true;selected=new Set(candidates.map((_,i)=>i));update();});
   $('clear').addEventListener('click',()=>{selected.clear();update();});
-  document.querySelectorAll('input[name="scope"]').forEach(node=>node.addEventListener('change',()=>{if(scope()==='one'&&selected.size>1)selected=new Set([selected.values().next().value]);update();}));
+  document.querySelectorAll('input[name="scope"]').forEach(node=>node.addEventListener('change',()=>{autoSelect();if(selected.size)message(`AIが${selected.size}人を自動選択しました。`);update();}));
 
   $('file').addEventListener('change',event=>{
     const next=event.target.files[0];if(!next)return;

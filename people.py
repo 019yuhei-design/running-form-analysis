@@ -20,7 +20,7 @@ def detect_people(image,max_people=8,thorough=False):
         scale=min(1,800/max(h,w))
         small=cv2.resize(crop,(round(w*scale),round(h*scale))) if scale<1 else crop
         result=detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(small,cv2.COLOR_BGR2RGB)))
-        for pose in result.pose_landmarks:
+        for pose_index,pose in enumerate(result.pose_landmarks):
             visible=[p for p in pose if p.visibility>=.30]
             if len(visible)<6:continue
             xy=np.array([[x0+p.x*w,y0+p.y*h] for p in visible])
@@ -35,7 +35,19 @@ def detect_people(image,max_people=8,thorough=False):
                     duplicate=True;break
             if not duplicate:
                 skeleton=[[round(float(x0+p.x*w),1),round(float(y0+p.y*h),1),round(float(p.visibility),2)] for p in pose]
-                candidates.append({'box':[round(float(v),1) for v in box],'skeleton':skeleton})
+                # Prefer a clearly visible runner near the centre, with a
+                # sideways torso and visible legs. This is a recommendation,
+                # so the user can still tap another detected person.
+                side=.5
+                if pose_index<len(result.pose_world_landmarks):
+                    world=np.array([[p.x,p.y,p.z] for p in result.pose_world_landmarks[pose_index]])
+                    lateral=(world[12]-world[11])+(world[24]-world[23])
+                    side=abs(lateral[2])/max(np.linalg.norm(lateral[[0,2]]),.001)
+                visibility=float(np.mean([pose[j].visibility for j in (11,12,23,24,25,26,27,28)]))
+                centre=1-min(1,abs((box[0]+box[2]/2)/width-.5)*2)
+                prominence=min(1,box[3]/max(1,height*.7))
+                score=.45*prominence+.20*centre+.20*visibility+.15*side
+                candidates.append({'box':[round(float(v),1) for v in box],'skeleton':skeleton,'score':round(float(score),3)})
     with vision.PoseLandmarker.create_from_options(options) as detector:
         scan(detector,0,0,width,height)
         if (thorough or not candidates) and len(candidates)<max_people:
