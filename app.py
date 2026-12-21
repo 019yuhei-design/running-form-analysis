@@ -153,6 +153,8 @@ def parse_anchors(data,item):
 def update_job(key,**fields):
     with lock:
         if key in jobs:
+            if 'progress' in fields:
+                fields['progress']=max(jobs[key].get('progress',0),fields['progress'])
             jobs[key].update(fields)
 
 
@@ -166,6 +168,7 @@ def run_job(key,item,anchors,mode,reference,quality):
             window=(max(0,reference-radius),min(item['count'],reference+radius+1))
         expected=(window[1]-window[0]) if window else item['count']
         for i,runner in enumerate(anchors):
+            update_job(key,stage=f'選手の追跡中 ({i+1}/{len(anchors)})')
             found=track_athlete(item['source'],runner,item['count'],
                 lambda fraction,i=i:update_job(key,progress=round((i+fraction)/len(anchors)*35)),window,quality=='fast')
             if len(found)<max(2,expected*.18) and quality=='fast':

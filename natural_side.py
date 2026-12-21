@@ -26,7 +26,7 @@ def select_cycle(poses, fps, boxes, hint=None):
         if pose is not None:
             p,vis=pose
             lateral=(p[12]-p[11])+(p[24]-p[23])
-            side[i]=abs(lateral[2])/max(np.linalg.norm(lateral[[0,2]]),.001)
+            side[i]=lateral[2]/max(np.linalg.norm(lateral[[0,2]]),.001)
     detected=np.array([i for i,p in enumerate(poses) if p is not None])
     side=np.interp(np.arange(len(side)),detected,side[detected])
     candidates=[]
@@ -36,7 +36,10 @@ def select_cycle(poses, fps, boxes, hint=None):
             period=last-first
             if not valid[first:last+1].all():
                 continue
-            profile=float(np.mean(side[first:last+1]))
+            section=side[first:last+1]
+            # A signed score prevents a window that crosses from the front
+            # to the back of the athlete from appearing to be a good side shot.
+            profile=abs(float(np.mean(section)))
             if profile<.55:
                 continue
             error=np.sqrt(np.mean((points[first]-points[last])**2))/100
@@ -44,7 +47,9 @@ def select_cycle(poses, fps, boxes, hint=None):
             proximity=0 if hint is None else abs((first+last)/2-hint)/max(len(poses),1)
             # A longer matching interval shows more of the actual variation in
             # the runner's gait before repeating.
-            score=error+.65*(1-profile)+.30*(1-height)+.4*proximity-.22*min(period/fps,2.6)
+            edge_penalty=1-min(abs(section[0]),abs(section[-1]))
+            angle_variation=float(np.std(section))
+            score=error+.75*(1-profile)+.25*edge_penalty+.2*angle_variation+.30*(1-height)+.4*proximity-.17*min(period/fps,2.6)
             candidates.append((score,first,last))
     if not candidates:
         raise RuntimeError('真横から映った走りの周期を検出できませんでした。')
@@ -71,8 +76,8 @@ def cutouts(source,boxes,first,last,fps,compact=False,sample_rate=18):
                 photo=region(frame,boxes[i]) if boxes is not None else cv2.resize(frame,(512,512))
                 result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,
                     data=cv2.cvtColor(photo,cv2.COLOR_BGR2RGB)),round((i-first)*1000/fps))
-                if not result.pose_landmarks:
-                    raise RuntimeError('横向きの区間で選手を検出できませんでした。')
+                if not result.pose_landmarks or not result.segmentation_masks:
+                    continue
                 alpha=np.uint8(np.clip(result.segmentation_masks[0].numpy_view().copy().squeeze(),0,1)*255)
                 p=np.array([[landmark.x*512,landmark.y*512] for landmark in result.pose_landmarks[0]])
                 hip=(p[23]+p[24])/2

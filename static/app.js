@@ -171,15 +171,30 @@
   async function sendVideo(){
     if(upload)return upload;
     $('stageLabel').textContent='動画を送信中';message('動画をアップロードしています…');
-    const form=new FormData();form.append('video',file);const response=await fetch('/api/upload',{method:'POST',body:form});
-    const data=await response.json();if(!response.ok)throw new Error(data.error||'動画を送信できませんでした。');
+    const form=new FormData();form.append('video',file);
+    const data=await new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();xhr.open('POST','/api/upload');xhr.responseType='json';
+      xhr.upload.onprogress=event=>{if(event.lengthComputable){const percent=Math.round(event.loaded/event.total*100);$('stageLabel').textContent=`動画を送信中 ${percent}%`;}};
+      xhr.onload=()=>{if(xhr.status>=200&&xhr.status<300&&xhr.response)resolve(xhr.response);else reject(new Error(xhr.response?.error||'動画を送信できませんでした。'));};
+      xhr.onerror=()=>reject(new Error('通信が切れました。もう一度生成を押してください。'));
+      xhr.send(form);
+    });
     upload=data;return data;
   }
   async function poll(job,mode,q){
+    let connectionErrors=0;
     for(;;){
-      const response=await fetch(`/api/jobs/${encodeURIComponent(job)}`,{cache:'no-store'});
-      if(!response.ok)throw new Error('動画の処理状況を取得できませんでした。');
-      const status=await response.json();$('stageLabel').textContent=status.stage;$('percent').textContent=`${status.progress}%`;$('progress').value=status.progress;
+      let status;
+      try{
+        const response=await fetch(`/api/jobs/${encodeURIComponent(job)}`,{cache:'no-store'});
+        if(response.status===404)throw new Error('処理の有効期限が切れました。再生成してください。');
+        if(!response.ok)throw new Error('一時的な通信エラー');
+        status=await response.json();connectionErrors=0;
+      }catch(error){
+        if(error.message.includes('有効期限')||++connectionErrors>=5)throw error;
+        $('stageLabel').textContent='サーバーに再接続中…';await new Promise(resolve=>setTimeout(resolve,3000));continue;
+      }
+      $('stageLabel').textContent=status.stage;$('percent').textContent=`${status.progress}%`;$('progress').value=status.progress;
       if(status.state==='error')throw new Error(status.error||'動画の生成に失敗しました。');
       if(status.state==='done'){
         $('resultVideo').src=status.video;$('download').href=`${status.video}?download=1`;
@@ -194,9 +209,11 @@
     const mode=document.querySelector('input[name="mode"]:checked').value,q=quality();
     busy=true;video.pause();update();$('progressBox').hidden=false;$('progress').value=0;$('percent').textContent='0%';
     try{
-      const data=await sendVideo();const frame=time=>Math.min(data.frames-1,Math.max(0,Math.round(time*data.fps)));
-      const body={upload:data.upload,runners:people.map(person=>[{frame:frame(person.time),box:person.box}]),mode,quality:q,reference:frame(reference)};
-      const send=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      async function start(){const data=await sendVideo();const frame=time=>Math.min(data.frames-1,Math.max(0,Math.round(time*data.fps)));
+        const sx=data.width/video.videoWidth,sy=data.height/video.videoHeight;
+        const body={upload:data.upload,runners:people.map(person=>[{frame:frame(person.time),box:person.box.map((value,index)=>value*(index%2===0?sx:sy))}]),mode,quality:q,reference:frame(reference)};
+        return fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+      let send=await start();if(send.status===404){upload=null;send=await start();}
       const result=await send.json();if(!send.ok){if(send.status===404)upload=null;throw new Error(result.error||'生成を開始できませんでした。');}
       message('動画を生成しています。');await poll(result.job,mode,q);
     }catch(error){message(error.message,true);$('stageLabel').textContent='処理を終了しました';}
