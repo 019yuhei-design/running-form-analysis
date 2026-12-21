@@ -87,6 +87,8 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <div id="clips"></div>
 <template><article>
 <h3></h3>
+<label>分析したい人の身長（cm）<input class="height-before" type="number" min="100" max="230" step="0.1" inputmode="decimal" placeholder="例 165（任意）" style="width:100%;padding:9px;border:1px solid #c9d6df;border-radius:12px"></label>
+<p class="note">身長を入力するとストライドの距離を補正できます。</p>
 <details><summary>設定を変更（開始位置・区間）</summary>
 <video playsinline muted preload="auto"></video>
 <div class="note">開始位置　<output>0.0</output> 秒</div>
@@ -127,10 +129,11 @@ files.onchange=()=>{
  list.forEach((file,n)=>{
    const node=document.querySelector('template').content.cloneNode(true)
    const get=s=>node.querySelector(s)
-   const v=get('video'),slider=get('input'),clock=get('output')
+   const v=get('video'),slider=get('input[type=range]'),clock=get('output')
    get('h3').textContent=file.name
    get('select').name='condition'+n
    slider.name='start'+n
+   get('.height-before').name='height'+n
    v.onloadedmetadata=()=>{slider.max=Math.max(0,v.duration-.05)}
    slider.oninput=()=>{clock.value=(+slider.value).toFixed(2);v.currentTime=+slider.value}
    v.src=URL.createObjectURL(file)

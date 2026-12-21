@@ -329,6 +329,14 @@ class Run:
         for key,measurement in contacts.items():
             directional[key]=measurement["value"]
             direction_method[key]="接地した足先の移動距離"
+        stride_disagreement = directional_disagreement(directional)
+        if stride_disagreement and len(contacts)<2:
+            # Incompatible estimates from different methods cannot establish a
+            # reliable average. Keep only a direction with direct contact evidence.
+            directional={key:value for key,value in directional.items() if key in contacts}
+            direction_method={key:value for key,value in direction_method.items() if key in directional}
+            side_reference={key:value for key,value in side_reference.items() if key in directional}
+            stride=None
         if len(directional)==2:
             stride=round(float(np.mean(list(directional.values()))),2)
             method="左右の着地間隔の平均"
@@ -338,7 +346,6 @@ class Run:
             gap,t=min(self.instant_gaps,key=lambda item:abs(item[0]-target))
             instant["either"]=dict(value=round(float(gap),1),time=round(float(t),2))
         reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
-        stride_disagreement = directional_disagreement(directional)
         stride_uncertain = stride_disagreement or bool(directional and (
             len(contacts)<2 or any(value["count"]<2 for value in contacts.values())))
         posture = posture_feedback(self.forward_samples, side_view, condition)
@@ -1235,7 +1242,13 @@ def track_frame(runs,poses,frame,t,group):
             dist = np.linalg.norm(pos-predicted)/size
             ratio = scale/size
             color = np.linalg.norm(obs.color-tr.color)
-            if not .57<ratio<1.75 or dist>min(2.4,.72+2.5*dt):
+            limit=min(2.4,.72+2.5*dt)
+            # A fast camera pan can slightly exceed the prediction on a single
+            # uninterrupted runner. Only relax it when no competing track or
+            # observation exists, and appearance and scale remain consistent.
+            if len(found)==1 and len(runs)==1 and dt<=.12 and .8<ratio<1.4 and color<30:
+                limit=max(limit,1.0)
+            if not .57<ratio<1.75 or dist>limit:
                 continue
             if dt>.65 and (color>55 or not .72<ratio<1.4 or dist>1.45):
                 continue

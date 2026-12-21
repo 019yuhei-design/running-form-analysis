@@ -204,6 +204,15 @@ def analyze():
                     raise ValueError()
             except ValueError:
                 raise ValueError("開始位置を選び直してください。")
+            height_text=request.form.get(f"height{i}","").strip()
+            if height_text:
+                try:
+                    height=float(height_text)
+                    if not 100<=height<=230:
+                        raise ValueError()
+                except ValueError:
+                    raise ValueError("身長は100〜230cmの数値で入力してください。")
+                row["height_cm"]=round(height,1)
             with tempfile.TemporaryDirectory(dir=UPLOAD_DIR,prefix="runner-") as folder:
                 src = str(Path(folder)/("input"+ext))
                 tmp = str(Path(folder)/"temp.mp4")

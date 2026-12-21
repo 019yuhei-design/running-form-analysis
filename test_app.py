@@ -56,6 +56,15 @@ class Tests(unittest.TestCase):
         track_frame(runs,[pose(.3)],frame+255,.2,True)
         self.assertEqual(len(runs),2)
 
+    def test_single_runner_camera_jump(self):
+        from analysis import track_frame
+        runs=[]
+        frame=np.zeros((200,200,3),np.uint8)
+        track_frame(runs,[pose(.25)],frame,0,True)
+        track_frame(runs,[pose(.50)],frame,1/30,True)
+        self.assertEqual(len(runs),1)
+        self.assertEqual(len(runs[0].times),2)
+
     def test_feedback(self):
         from analysis import feedback
         times = [i/20 for i in range(40)]
@@ -269,6 +278,13 @@ class Tests(unittest.TestCase):
         run.metric_positions=positions
         self.assertEqual(run.summary(None,20)["directional"],{"left_to_right":1.5})
         self.assertEqual(run.summary("other",20)["directional"],{})
+        from unittest.mock import patch
+        with patch("analysis.integrated_contact_distances",return_value={"left_to_right":.6,"right_to_left":1.8}), \
+             patch("analysis.confirmed_contact_distances",return_value={"right_to_left":{"value":1.8,"count":2}}):
+            result=run.summary(None,20)
+        self.assertEqual(result["directional"],{"right_to_left":1.8})
+        self.assertTrue(result["stride_uncertain"])
+        self.assertIsNone(result["auto_stride"])
         self.assertEqual(confirmed_contact_distances(feet,[(t,x,k,a,i) for i,(t,x,k,a,c) in enumerate(positions)],20),{})
         self.assertEqual(confirmed_contact_distances(feet,[None]*len(positions),20),{})
 
