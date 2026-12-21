@@ -1,0 +1,151 @@
+<section id="comparison" class="result-card" hidden>
+<style>
+#comparison[hidden]{display:none}
+#comparison h2{margin:0 0 6px}
+#comparison p{margin:8px 0}
+#comparison .compare-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+#comparison label{display:block;font-weight:700;font-size:13px}
+#comparison input,#comparison select{display:block;width:100%;margin-top:4px;font-weight:400}
+#comparison .compare-person{background:#edf4f7;padding:12px;border-radius:12px;min-width:0}
+#comparison .compare-person b{color:#006a58}
+#comparison table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
+#comparison th,#comparison td{text-align:left;word-break:break-word;padding:10px 6px;border-bottom:1px solid #dbe6eb}
+#comparison th{background:#edf4f7}
+#comparison .compare-summary{background:#102c43;color:white;padding:14px;border-radius:12px;margin:12px 0}
+#comparison .compare-summary strong{color:#5ceac6;font-size:22px}
+#comparison .compare-advice{padding:10px 12px;background:#e8f5ef;border-radius:10px;margin:8px 0}
+#comparison .compare-help{font-size:13px;color:#456174}
+@media(max-width:400px){ #comparison .compare-fields{gap:6px}#comparison .compare-person{padding:8px}}
+</style>
+<h2>選手比較</h2>
+<p>自分と目標の選手の走りを比べよう。</p>
+<div class="compare-fields">
+  <div class="compare-person">
+    <b>自分</b>
+    <label>走者<select id="compare-self"></select></label>
+    <label>持ちタイム（秒・任意）<input id="compare-self-time" type="number" min=".01" max="86400" step=".01" inputmode="decimal" placeholder="例 12.50"></label>
+    <button type="button" id="compare-self-video">映像を見る</button>
+  </div>
+  <div class="compare-person">
+    <b>目標の選手</b>
+    <label>走者<select id="compare-peer"></select></label>
+    <label>持ちタイム（秒・任意）<input id="compare-peer-time" type="number" min=".01" max="86400" step=".01" inputmode="decimal" placeholder="例 11.80"></label>
+    <button type="button" id="compare-peer-video">映像を見る</button>
+  </div>
+</div>
+<div class="compare-fields">
+  <label>両者の持ちタイムの距離<select id="compare-distance"><option>100</option><option>50</option><option>60</option><option>200</option><option>400</option></select></label>
+  <label>映像で比較する区間<select id="compare-phase"><option value="">撮影条件が不明・異なる</option><option value="accel">両者とも真横・加速中</option><option value="side">両者とも真横・一定速</option></select></label>
+</div>
+<p class="compare-help">同じ距離・計時方法の持ちタイムを入力。フォームは同じ走行局面を選んで比較してください。</p>
+<div id="compare-output" aria-live="polite"></div>
+</section>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+ const panel=document.querySelector('#comparison')
+ const get=id=>document.querySelector('#compare-'+id)
+ const runners=[]
+ document.querySelectorAll('.result-card .video-box').forEach((box,clip)=>{
+   box.querySelectorAll('.run').forEach((run,index)=>{
+     const form=run.querySelector('.save')
+     if(form)runners.push({run,form,box,index,label:'動画'+(clip+1)+'・'+run.dataset.runNumber+'番'})
+   })
+ })
+ if(runners.length<2)return
+ panel.hidden=false
+ const own=get('self'),peer=get('peer'),out=get('output')
+ for(const select of [own,peer])runners.forEach((r,i)=>select.add(new Option(r.label,String(i))))
+ peer.value='1'
+ const element=(tag,text,cls)=>{
+   const node=document.createElement(tag)
+   if(text)node.textContent=text
+   if(cls)node.className=cls
+   return node
+ }
+ const positive=value=>Number.isFinite(Number(value))&&Number(value)>0?Number(value):null
+ const format=(value,unit,digits=1)=>value===null?'測定保留':value.toFixed(digits)+unit
+ function measure(r){
+   const form=r.form,run=r.run
+   const left=positive(form.dataset.left),right=positive(form.dataset.right)
+   const ml=form.querySelector('.measured-left'),mr=form.querySelector('.measured-right')
+   const measured=ml&&mr&&ml.checkValidity()&&mr.checkValidity()&&positive(ml.value)&&positive(mr.value)
+   const stride=measured?(Number(ml.value)+Number(mr.value))/2:left&&right?(left+right)/2:null
+   const count=positive(run.dataset.stepCount),seconds=positive(run.dataset.stepSeconds)
+   const pitch=count&&seconds?count/seconds:null
+   return {stride,pitch,measured:!!measured,uncertain:form.dataset.strideUncertain==='true',
+           posture:form.dataset.posture,
+           training:[...run.querySelectorAll('.training-card')].filter(card=>card.querySelector('.training-evidence'))}
+ }
+ function update(){
+   out.replaceChildren()
+   if(own.value===peer.value){out.append(element('p','別の走者を選んでください。'));return}
+   const a=measure(runners[Number(own.value)]),b=measure(runners[Number(peer.value)])
+   const at=get('self-time'),bt=get('peer-time'),distance=get('distance').value
+   if(positive(at.value)&&positive(bt.value)&&at.checkValidity()&&bt.checkValidity()){
+     const difference=Number(at.value)-Number(bt.value)
+     const summary=element('div','', 'compare-summary')
+     summary.append(element('div',distance+'m 持ちタイムの差'),
+       element('strong',Math.abs(difference)<.005?'同タイム':Math.abs(difference).toFixed(2)+'秒 '+(difference>0?'相手が速い':'自分が速い')))
+     out.append(summary)
+   }
+   const table=element('table'),head=element('tr')
+   for(const title of ['分析項目','自分','目標の選手'])head.append(element('th',title))
+   const thead=element('thead');thead.append(head);table.append(thead)
+   const body=element('tbody')
+   function row(name,x,y){
+     const tr=element('tr');[name,x,y].forEach(v=>tr.append(element('td',v)));body.append(tr)
+   }
+   const strideText=m=>format(m.stride,'m',2)+(m.stride===null?'':m.measured?'（実測入力）':m.uncertain?'（低信頼の参考値）':'（AI参考）')
+   row('1歩の平均',strideText(a),strideText(b))
+   row('ピッチ（脚の切り替え回数/秒）',format(a.pitch,'回'),format(b.pitch,'回'))
+   row('上体の姿勢',a.posture||'測定保留',b.posture||'測定保留')
+   table.append(body);out.append(table)
+   const notes=[]
+   const samePhase=Boolean(get('phase').value)
+   if(samePhase){
+     if(a.stride&&b.stride&&a.measured===b.measured&&(a.measured||!a.uncertain&&!b.uncertain)&&Math.abs(a.stride-b.stride)/Math.max(a.stride,b.stride)>=.10){
+       notes.push(a.stride<b.stride?
+         '相手は1歩が約'+(b.stride-a.stride).toFixed(2)+'m長い。接地で腰の下に足を戻し、前へ足を伸ばしすぎず地面を押す動きを確認しよう。':
+         '自分の1歩の距離が長めです。脚の切り替えが遅くなっていないか、ピッチも確認しよう。')
+     }
+     if(a.pitch&&b.pitch&&Math.abs(a.pitch-b.pitch)>=.25){
+       notes.push(a.pitch<b.pitch?
+         '相手の脚の切り替えが約'+(b.pitch-a.pitch).toFixed(1)+'回/秒速い。軽いその場マーチから短いもも上げ走につなげ、脚を体の下へ素早く戻す動きを練習しよう。':
+         '自分の脚の切り替えは速めです。リズムを保ちつつ、接地と1歩の距離を確認しよう。')
+     }
+     if(get('phase').value==='accel'&&a.posture==='上体が後ろに傾き気味'&&b.posture==='前傾を保てています'){
+       notes.push('相手は加速中の前傾が続いています。自分は上体が後ろに傾く場面があるので、壁押しマーチで体を一直線に保ち、自然な前傾から短い加速走につなげよう。')
+     }
+     if(!notes.length)notes.push('現在の映像からは、速さにつながる明確な歩幅・ピッチの差を確認できませんでした。')
+   }else notes.push('同じ局面の映像か確認して、比較する区間を選ぶと歩幅・ピッチの違いを解説します。')
+   out.append(element('h3','次に意識すること'))
+   notes.forEach(note=>out.append(element('p',note,'compare-advice')))
+   if(a.training.length){
+     out.append(element('h3','自分の映像から見つかった練習課題'))
+     a.training.slice(0,2).forEach(card=>{
+       const item=element('div','', 'compare-advice')
+       item.append(element('strong',card.querySelector('h4').textContent),element('p',card.querySelector('.training-evidence span').textContent))
+       const cue=card.querySelector('strong')
+       if(cue)item.append(element('p',cue.textContent))
+       out.append(item)
+     })
+   }
+   out.append(element('p','映像で確認できた特徴からの参考分析です。歩幅やピッチ、体格、スタート、計測条件などが関係するため、タイム差の原因を映像だけで特定することはできません。','compare-help'))
+ }
+ for(const select of [own,peer])select.addEventListener('change',()=>{
+   get(select===own?'self-time':'peer-time').value=''
+   update()
+ })
+ panel.addEventListener('input',event=>{if(event.target!==own&&event.target!==peer)update()})
+ document.addEventListener('input',event=>{
+   if(event.target.matches('.height-input,.measured-left,.measured-right'))update()
+ })
+ document.addEventListener('click',event=>{if(event.target.matches('.apply-height'))update()})
+ for(const [side,select] of [['self',own],['peer',peer]])get(side+'-video').onclick=()=>{
+   const r=runners[Number(select.value)]
+   r.box.querySelectorAll('.picker button')[r.index].click()
+   r.box.scrollIntoView({block:'start',behavior:'smooth'})
+ }
+ update()
+})
+</script>
