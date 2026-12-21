@@ -15,6 +15,13 @@ def pose(x):
 
 
 class Tests(unittest.TestCase):
+    def test_comparison_template_renders_when_analysis_fails(self):
+        from flask import render_template
+        with app.test_request_context('/analyze'):
+            html = render_template('result.html', results=[dict(name='sample.mp4', error='解析できません。')])
+        self.assertIn('id="comparison"', html)
+        self.assertIn('解析できません。', html)
+
     def test_track(self):
         frame = np.zeros((200,200,3),np.uint8)
         t = Tracker(np.array([.75,.5]))
