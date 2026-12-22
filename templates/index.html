@@ -113,6 +113,8 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <video playsinline muted controls preload="metadata"></video>
 <div class="trim-tools"><button class="zoom-select" type="button">遠くの選手を拡大</button><button class="zoom-clear" type="button">全体に戻す</button></div>
 <input class="zoom-point" type="hidden">
+<div class="trim-tools"><button class="target-select" type="button">追跡したい選手を指定</button></div>
+<input class="target-point" type="hidden">
 <p class="zoom-status note" aria-live="polite">大会などの遠距離動画では、選手が走る範囲の中央を指定できます。</p>
 <label><input type="checkbox" class="distance-mode" style="min-height:0"> 大会・遠距離の映像（骨格を精細に検出）</label>
 <label class="trim-label">開始位置 <output class="trim-start-time">0.00秒</output></label>
@@ -168,7 +170,7 @@ targetFiles.forEach(input=>input.addEventListener('change',()=>files.onchange())
 let urls=[]
 files.onchange=()=>{
  const previous=new Map([...clips.querySelectorAll('article')].map(article=>[
-   article.dataset.fileKey,{height:article.querySelector('.height-before').value,condition:article.querySelector('.condition').value,start:article.querySelector('.trim-start').value,end:article.querySelector('.trim-end').value,zoom:article.querySelector('.zoom-point').value,distant:article.querySelector('.distance-mode').checked}]))
+   article.dataset.fileKey,{height:article.querySelector('.height-before').value,condition:article.querySelector('.condition').value,start:article.querySelector('.trim-start').value,end:article.querySelector('.trim-end').value,zoom:article.querySelector('.zoom-point').value,target:article.querySelector('.target-point').value,distant:article.querySelector('.distance-mode').checked}]))
  urls.forEach(url=>URL.revokeObjectURL(url))
  urls=[]
  clips.replaceChildren()
@@ -182,22 +184,31 @@ files.onchange=()=>{
    const get=s=>node.querySelector(s)
    const v=get('video'),slider=get('.trim-start'),end=get('.trim-end')
    const zoom=get('.zoom-point'),zoomStatus=get('.zoom-status'),zoomSelect=get('.zoom-select')
+   const targetPoint=get('.target-point'),targetSelect=get('.target-select')
+   targetPoint.name='target'+n
    get('.distance-mode').name='distance_mode'+n
    zoom.name='zoom'+n
-   let pickingZoom=false
-   zoomSelect.onclick=()=>{if(!v.videoWidth)return;v.pause();v.controls=false;pickingZoom=true;zoomStatus.textContent='映像内で、追跡したい選手が走る範囲の中央をタップしてください。'}
+   let pickingZoom=false,pickingTarget=false
+   zoomSelect.onclick=()=>{if(!v.videoWidth)return;v.pause();v.controls=false;pickingZoom=true;pickingTarget=false;zoomStatus.textContent='映像内で、追跡したい選手が走る範囲の中央をタップしてください。'}
+   targetSelect.onclick=()=>{if(!v.videoWidth)return;v.pause();v.currentTime=+slider.value;v.controls=false;pickingTarget=true;pickingZoom=false;zoomStatus.textContent='開始場面の追跡したい選手の胸付近をタップしてください。'}
    v.addEventListener('click',event=>{
-     if(!pickingZoom)return
+     if(!pickingZoom&&!pickingTarget)return
      const rect=v.getBoundingClientRect(),scale=Math.min(rect.width/v.videoWidth,rect.height/v.videoHeight)
      const width=v.videoWidth*scale,height=v.videoHeight*scale
      const x=(event.clientX-rect.left-(rect.width-width)/2)/width
      const y=(event.clientY-rect.top-(rect.height-height)/2)/height
      if(x<0||x>1||y<0||y>1)return
-     zoom.value=x.toFixed(4)+','+y.toFixed(4)
-     pickingZoom=false;v.controls=true
-     zoomStatus.textContent='拡大範囲を設定しました。選んだ位置を中心に映像の60%を解析します。'
+     const position=x.toFixed(4)+','+y.toFixed(4)
+     if(pickingTarget){
+       targetPoint.value=position;zoom.value=''
+       zoomStatus.textContent='選手を指定しました。この選手を1番として分析します。'
+     }else{
+       zoom.value=position;targetPoint.value=''
+       zoomStatus.textContent='拡大範囲を設定しました。選んだ位置を中心に映像の60%を解析します。'
+     }
+     pickingZoom=pickingTarget=false;v.controls=true
    })
-   get('.zoom-clear').onclick=()=>{zoom.value='';pickingZoom=false;v.controls=true;zoomStatus.textContent='全体を解析します。'}
+   get('.zoom-clear').onclick=()=>{zoom.value=targetPoint.value='';pickingZoom=pickingTarget=false;v.controls=true;zoomStatus.textContent='全体を解析します。'}
    const play=get('.trim-preview'),reset=get('.trim-reset'),durationText=get('.trim-duration')
    const startClock=get('.trim-start-time'),endClock=get('.trim-end-time')
    const target=kind.value==='two'&&(n>=1||!files.files.length)
@@ -209,7 +220,7 @@ files.onchange=()=>{
    slider.name='start'+n
    end.name='end'+n
    get('.height-before').name='height'+n
-   if(saved){get('.height-before').value=saved.height;get('select').value=saved.condition;get('.distance-mode').checked=!!saved.distant;zoom.value=saved.zoom||'';if(zoom.value)zoomStatus.textContent='拡大範囲を設定済みです。'}
+   if(saved){get('.height-before').value=saved.height;get('select').value=saved.condition;get('.distance-mode').checked=!!saved.distant;zoom.value=saved.zoom||'';targetPoint.value=saved.target||'';if(targetPoint.value)zoomStatus.textContent='選手を指定済みです。';else if(zoom.value)zoomStatus.textContent='拡大範囲を設定済みです。'}
    let previewing=false,clipDuration=0,minLength=.1
    function display(){
      startClock.value=(+slider.value).toFixed(2)+'秒'
@@ -225,8 +236,8 @@ files.onchange=()=>{
      }
      display();seek(fromStart?+slider.value:+end.value)
    }
-   slider.oninput=()=>change(true)
-   end.oninput=()=>change(false)
+   slider.oninput=()=>{if(targetPoint.value){targetPoint.value='';zoomStatus.textContent='開始位置を変更したので、追跡する選手を指定し直してください。'}change(true)}
+   end.oninput=()=>{const previousStart=slider.value;change(false);if(slider.value!==previousStart&&targetPoint.value){targetPoint.value='';zoomStatus.textContent='開始位置が変わったので、選手を指定し直してください。'}}
    v.onloadedmetadata=()=>{
      if(!Number.isFinite(v.duration)||v.duration<=0){durationText.textContent='動画の長さを取得できません。';return}
      clipDuration=Math.floor(v.duration*100)/100
@@ -242,7 +253,7 @@ files.onchange=()=>{
    v.onerror=()=>{durationText.textContent='端末で動画を再生できません。元の動画で解析します。'}
    v.addEventListener('timeupdate',()=>{if(previewing&&v.currentTime>=+end.value){previewing=false;v.pause();v.currentTime=+slider.value}})
    play.onclick=()=>{v.currentTime=+slider.value;previewing=true;v.play().catch(()=>{previewing=false;durationText.textContent='動画の再生ボタンを押してください。'})}
-   reset.onclick=()=>{slider.value=0;end.value=Math.min(30,clipDuration);change(true)}
+   reset.onclick=()=>{slider.value=0;end.value=Math.min(30,clipDuration);targetPoint.value='';change(true)}
    v.src=URL.createObjectURL(file)
    urls.push(v.src)
    clips.append(node)
@@ -336,7 +347,7 @@ form.onsubmit=async e=>{
      stage=(enable?'動画を確認・必要なら軽量化中':'動画を準備中')+'（'+(i+1)+'/'+originals.length+'）… '
      const sourceStart=Number(body.get('start'+i)||0)
      const sourceEnd=body.has('end'+i)?Number(body.get('end'+i)):null
-     const item=enable&&!body.get('zoom'+i)&&!body.get('distance_mode'+i)?await compactVideo(originals[i],previews[i],force,sourceStart,sourceEnd):{file:originals[i],fps:0}
+     const item=enable&&!body.get('zoom'+i)&&!body.get('target'+i)&&!body.get('distance_mode'+i)?await compactVideo(originals[i],previews[i],force,sourceStart,sourceEnd):{file:originals[i],fps:0}
      selected.push(item);body.append('videos',item.file)
      if(item.fps){
        body.set('compact_fps'+i,item.fps)

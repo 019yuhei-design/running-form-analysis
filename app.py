@@ -267,6 +267,14 @@ def analyze():
                     except ValueError:
                         raise ValueError("遠距離の拡大位置を選び直してください。")
                 options={"region":region} if region else {}
+                if request.form.get(f"target{i}"):
+                    try:
+                        tx,ty=map(float,request.form[f"target{i}"].split(","))
+                        if not 0<=tx<=1 or not 0<=ty<=1 or region:
+                            raise ValueError()
+                    except ValueError:
+                        raise ValueError("追跡する選手の位置を選び直してください。")
+                    options["target"]=(tx,ty)
                 distant=request.form.get(f"distance_mode{i}")=="on"
                 if distant:
                     options["high_res"]=True
