@@ -357,13 +357,34 @@ class Run:
                 if len(world_reference)==2 and not directional_disagreement(world_reference):
                     directional=world_reference
                     direction_method={key:"3D骨格の接地間隔・速度からの参考推定" for key in directional}
+            if not directional and not contacts and condition!="other":
+                # Missing 3D yaw data can hide a usable side-on landing pair.
+                # Accept a projected ground distance only when the image itself
+                # is sufficiently side-on; never invent the missing angle.
+                visible=[p[4]<.42 and p[2]>=18 and (projections[i] is None or projections[i]>=.82)
+                         for i,p in enumerate(self.positions)]
+                visible_ground=[f if ok else None for f,ok in zip(self.ground_samples,visible)]
+                visible_metric=[p if ok else None for p,ok in zip(self.metric_positions,visible)]
+                projected=confirmed_contact_distances(visible_ground,visible_metric,hz)
+                if directional_disagreement({key:value["value"] for key,value in projected.items()}):
+                    projected={}
+                for key,value in projected.items():
+                    value["unadjusted"]=True
+                contacts.update(projected)
+                # Also allow a single direction when two different ways of
+                # measuring the same alternating step agree.
+                if not contacts:
+                    observed=integrated_contact_distances(self.foot_samples,self.metric_positions,hz,min_intervals=1)
+                    world_reference=approximate_directional_steps(self.world_foot_samples,hz,min_intervals=1)
+                    directional=agreeing_step_estimates(observed,world_reference)
+                    direction_method={key:"映像の移動と3D骨格が一致した参考値" for key in directional}
             stride=None
         else:
             contacts={key:measurement for key,measurement in contacts.items()
                       if measurement["count"]>=2 or key not in directional}
         for key,measurement in contacts.items():
             directional[key]=measurement["value"]
-            direction_method[key]="真横に近い区間の接地距離" if projections else "接地した足先の移動距離"
+            direction_method[key]="画面上の接地距離（角度補正なし）" if measurement.get("unadjusted") else "真横に近い区間の接地距離" if projections else "接地した足先の移動距離"
         stride_disagreement = directional_disagreement(directional)
         if stride_disagreement and len(contacts)<2:
             # Incompatible estimates from different methods cannot establish a
@@ -384,7 +405,7 @@ class Run:
         if projections and not directional and hz>=12:
             reason="真横に近い場面で左右の着地を連続して確認できませんでした。"
         stride_uncertain = stride_disagreement or bool(directional and (
-            len(contacts)<2 or any(value["count"]<2 for value in contacts.values())))
+            len(contacts)<2 or any(value["count"]<2 or value.get("unadjusted") for value in contacts.values())))
         posture = posture_feedback(self.forward_samples, side_view, condition)
         side_times={t for t,p in zip(self.times,self.positions) if p[4]<.68} if condition!="other" else set()
         knees=[(value,t) for value,t in zip(self.samples,self.knee_times) if t in side_times]
@@ -669,9 +690,23 @@ def choose_training(reach,variation,knee_gap,condition,posture,has_contacts,arm_
             "疲れてフォームが乱れたら休憩し、無理に繰り返さない。")
     }
     result=[]
+    running_examples={
+        "接地・足を戻す":("接地を意識した加速走",20,3,1,"2分","足を前へ投げ出さず、腰の近くへ自然に戻す。"),
+        "左右の脚の動き":("左右のリズムをそろえる流し",30,2,1,"2分","左右の足音と脚の切り替えをそろえる。"),
+        "脚の切り替え・リズム":("リズムを保つ加速走",20,2,2,"2分","最初の10mで徐々に加速し、後半もリズムを保つ。"),
+        "腕と脚の連動":("腕と脚を合わせる流し",30,2,1,"2分","前半は腕の力を抜き、後半は同じテンポで走る。"),
+        "腕振り・肘の動き":("リラックスした加速走",20,3,1,"2分","肘を楽に曲げ、肩をすくめずに加速する。"),
+        "上体・姿勢":("姿勢を保つ立ちスタート",15,2,2,"2分","頭から腰まで自然に伸ばし、少しずつ加速する。"),
+        "加速のつなぎ":("立ちスタートからの加速走",20,2,2,"2分","最初の数歩から徐々に速度を上げる。"),
+        "接地リズムの維持":("一定リズムの流し",40,2,1,"2〜3分","楽な速さで入り、最後まで足音をそろえる。"),
+        "まずは走りの基本を確認":("フォーム確認の流し",20,2,1,"2分","楽に走って横から撮影し、腕振りと着地を確認する。"),
+    }
     for priority,drill in candidates[:3]:
         why,steps,transfer,avoid=priorities[drill["title"]]
         drill.update(why=why,practice_steps=steps,transfer=transfer,avoid=avoid)
+        name,distance,reps,sets,rest,cue=running_examples[drill["title"]]
+        drill["running"]=dict(name=name,distance=distance,reps=reps,sets=sets,rest=rest,
+                              set_rest="3〜4分" if sets>1 else "",cue=cue)
         result.append(drill)
     return result
 
@@ -773,7 +808,8 @@ def stance_speed(arr,direction,hz):
 def approximate_directional_steps(feet,hz,min_intervals=3):
     # Lower-ankle transitions approximate alternating contact times.
     valid=[f for f in feet if f is not None]
-    if hz<12 or len(valid)<max(18,hz*1.5):
+    minimum=max(12,hz*.6) if min_intervals==1 else max(18,hz*1.5)
+    if hz<12 or len(valid)<minimum:
         return {}
     arr=np.asarray(valid)
     forward=arr[:,7]
@@ -822,6 +858,16 @@ def approximate_directional_steps(feet,hz,min_intervals=3):
             estimate=speed*float(np.median(consistent))
             if .25<=estimate<=3.0:
                 result[key]=round(estimate,1)
+    return result
+
+
+def agreeing_step_estimates(image_steps,world_steps):
+    """Return only values corroborated by both image displacement and 3D motion."""
+    result={}
+    for key,image in image_steps.items():
+        world=world_steps.get(key)
+        if world and abs(image-world)<=.18*max(image,world):
+            result[key]=round((image+world)/2,2)
     return result
 
 
