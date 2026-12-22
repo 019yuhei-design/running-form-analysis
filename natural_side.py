@@ -49,7 +49,9 @@ def select_cycle(poses, fps, boxes, hint=None):
             # the runner's gait before repeating.
             edge_penalty=1-min(abs(section[0]),abs(section[-1]))
             angle_variation=float(np.std(section))
-            score=error+.75*(1-profile)+.25*edge_penalty+.2*angle_variation+.30*(1-height)+.4*proximity-.17*min(period/fps,2.6)
+            # Prioritize matching body positions at the loop boundary. A long
+            # interval with mismatched leg positions creates a visible jump.
+            score=1.45*error+.85*(1-profile)+.30*edge_penalty+.30*angle_variation+.30*(1-height)+.4*proximity-.12*min(period/fps,2.6)
             candidates.append((score,first,last))
     if not candidates:
         raise RuntimeError('真横から映った走りの周期を検出できませんでした。')
@@ -122,7 +124,9 @@ def finish_cutouts(samples,first,last,fps,compact):
 
 
 def interpolate_pair(a,b,forward,backward,t,grid_x,grid_y):
+    t=float(t)
     def inverse_warp(image,motion,amount):
+        amount=np.float32(amount)
         x=grid_x-motion[:,:,0]*amount
         y=grid_y-motion[:,:,1]*amount
         for _ in range(2):
@@ -153,21 +157,34 @@ def prepare_cycle(source,boxes,first,last,fps,compact=False,sample_rate=18,cache
     # Keep the last real image and interpolate the transition to the first.
     # Replacing the endpoint used to introduce a sudden broken stride.
     cut.append(cut[0].copy())
-    flow=cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+    flow=cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST if sample_rate<=15 else cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
     gray=[cv2.cvtColor(np.uint8(np.clip(c[:,:,:3].astype(np.float32)+(255-c[:,:,3:4].astype(np.float32))*.25,0,255)),cv2.COLOR_BGR2GRAY) for c in cut]
-    flows=[(flow.calc(gray[i],gray[i+1],None),flow.calc(gray[i+1],gray[i],None)) for i in range(len(cut)-1)]
-    return cut,flows,speed
+    return cut,gray,flow,speed
 
 
-def render_cycle(source,boxes,first,last,fps,output_fps=30,cached=None):
-    cut,flows,speed=prepare_cycle(source,boxes,first,last,fps,compact=True,sample_rate=15 if output_fps==30 else 20,cached=cached)
+def render_cycle(source,boxes,first,last,fps,output_fps=30,cached=None,sample_indices=None):
+    cut,gray,flow,speed=prepare_cycle(source,boxes,first,last,fps,compact=True,sample_rate=15 if output_fps==30 else 30,cached=cached)
     gx,gy=np.meshgrid(np.arange(256,dtype=np.float32),np.arange(270,dtype=np.float32))
     rendered=[]
-    frame_count=max(2,round((last-first)*output_fps/fps))
+    positions=(np.asarray(sample_indices,dtype=float)-first)/fps if sample_indices is not None else np.linspace(0,(last-first)/fps,len(cut)-1)
+    positions=np.r_[positions,positions[-1]+max(1/fps,float(np.median(np.diff(positions))))]
+    frame_count=max(2,round(positions[-1]*output_fps))
+    previous=-1;forward=backward=None
     for i in range(frame_count):
-        phase=i*(len(cut)-1)/frame_count
-        j=min(len(flows)-1,int(phase))
-        rgba=interpolate_pair(cut[j],cut[j+1],*flows[j],phase-j,gx,gy)
+        time=i*positions[-1]/frame_count
+        j=min(len(cut)-2,max(0,np.searchsorted(positions,time,side='right')-1))
+        phase=(time-positions[j])/max(.001,positions[j+1]-positions[j])
+        # Preserve each genuine camera frame. Optical flow is needed only
+        # for the newly inserted frames, saving work and avoiding needless
+        # deformation of already correct images.
+        if phase<.08:
+            rgba=cut[j]
+        elif phase>.92:
+            rgba=cut[j+1]
+        else:
+            if previous!=j:
+                forward=flow.calc(gray[j],gray[j+1],None);backward=flow.calc(gray[j+1],gray[j],None);previous=j
+            rgba=interpolate_pair(cut[j],cut[j+1],forward,backward,phase,gx,gy)
         rendered.append(np.uint8(np.clip(rgba,0,255)))
     return rendered,speed
 
@@ -176,7 +193,7 @@ def find_cycle(source,boxes,progress,hint=None,quality='fast'):
     cap=cv2.VideoCapture(str(source)); count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); fps=cap.get(cv2.CAP_PROP_FPS) or 30; cap.release()
     radius=1.8 if quality=='fast' else 2.5
     window=None if hint is None else (max(0,hint-round(radius*fps)),min(count,hint+round(radius*fps)+1))
-    sample_rate=15 if quality=='fast' else 20
+    sample_rate=15 if quality=='fast' else 30
     poses,fps=estimate(source,boxes,progress,window,sample_rate)
     try:
         first,last=select_cycle(poses,fps,boxes,hint)
@@ -197,11 +214,11 @@ def build_cycle(source,boxes,progress,hint,quality):
         cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60)
         return first,last,fps,count,cycle,speed
     cap=cv2.VideoCapture(str(source));fps=cap.get(cv2.CAP_PROP_FPS) or 30;count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    radius=1.8 if quality=='fast' else 2.3
+    radius=1.8 if quality=='fast' else 1.25
     start=max(0,hint-round(radius*fps));end=min(count,hint+round(radius*fps)+1)
     # 60fps output uses interpolation; pose estimation need not run 60 times
     # per second. Reusing masks avoids a second expensive inference pass.
-    sample_rate=min(fps,15 if quality=='fast' else 20)
+    sample_rate=min(fps,15 if quality=='fast' else 30)
     sample_count=max(2,round((end-start)*sample_rate/fps))
     indices=set(np.round(np.linspace(start,end-1,sample_count)).astype(int))
     poses=[None]*count;samples={}
@@ -227,9 +244,15 @@ def build_cycle(source,boxes,progress,hint,quality):
                 if index%5==0:progress(70*(index-start+1)/max(1,end-start))
     finally:cap.release()
     try:first,last=select_cycle(poses,fps,boxes,hint)
-    except (ValueError,RuntimeError) as exc:raise RuntimeError('横から映っている場面で選手を選び直してください。') from exc
-    cached=[samples[i] for i in sorted(samples) if first<=i<=last]
-    cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60,cached)
+    except (ValueError,RuntimeError) as exc:
+        if quality=='smooth':
+            first,last,fps,count=find_cycle(source,boxes,progress,hint,quality)
+            cycle,speed=render_cycle(source,boxes,first,last,fps,60)
+            return first,last,fps,count,cycle,speed
+        raise RuntimeError('横から映っている場面で選手を選び直してください。') from exc
+    sample_indices=[i for i in sorted(samples) if first<=i<=last]
+    cached=[samples[i] for i in sample_indices]
+    cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60,cached,sample_indices)
     return first,last,fps,count,cycle,speed
 
 
@@ -284,16 +307,30 @@ def generate_natural(source,destination,boxes=None,progress=lambda _:None,hint=N
     n=round(count*output_fps/fps)
     shadow=np.zeros((size[1],size[0]),np.uint8)
     cv2.ellipse(shadow,(round(480*ratio),round(444*ratio)),(round(58*ratio),max(2,round(5*ratio))),0,0,360,48,-1,cv2.LINE_AA)
-    shadow=(1-cv2.GaussianBlur(shadow,(0,0),max(1,4*ratio))[:,:,None]/255).astype(np.float32)
+    shadow=cv2.GaussianBlur(shadow,(0,0),max(1,4*ratio))
+    sx,sy,sw,sh=cv2.boundingRect(shadow)
+    shadow_mask=cv2.cvtColor(255-shadow[sy:sy+sh,sx:sx+sw],cv2.COLOR_GRAY2BGR)
     cut_width=round(512*ratio);left=(size[0]-cut_width)//2
+    # The gait repeats, so resize and crop each of its frames once. Work
+    # directly on the runner's small rectangle rather than every pixel.
+    layers=[]
+    for sample in cycle:
+        rgba=cv2.resize(sample,(cut_width,size[1]),interpolation=cv2.INTER_LINEAR)
+        x,y,w,h=cv2.boundingRect(rgba[:,:,3])
+        crop=rgba[y:y+h,x:x+w].copy()
+        layers.append((left+x,y,crop))
+    del cycle
     with video_encoder(destination,source,output_fps,quality) as write:
         for i in range(n):
-            rgba=cv2.resize(cycle[i%len(cycle)],(cut_width,size[1]),interpolation=cv2.INTER_LINEAR).astype(np.float32)
-            color,alpha=rgba[:,:,:3],np.clip(rgba[:,:,3:4]/255,0,1)
             frame=scroller(speed*i/output_fps)
-            frame[:]=(frame*shadow).astype(np.uint8)
-            area=frame[:,left:left+cut_width]
-            area[:]=np.clip(area*(1-alpha)+color,0,255).astype(np.uint8)
+            if sw and sh:
+                area=frame[sy:sy+sh,sx:sx+sw]
+                area[:]=cv2.multiply(area,shadow_mask,scale=1/255)
+            x,y,rgba=layers[i%len(layers)]
+            if rgba.size:
+                area=frame[y:y+rgba.shape[0],x:x+rgba.shape[1]]
+                inverse=cv2.cvtColor(255-rgba[:,:,3],cv2.COLOR_GRAY2BGR)
+                area[:]=cv2.add(cv2.multiply(area,inverse,scale=1/255),rgba[:,:,:3])
             cv2.putText(frame,'AI SIDE VIEW / REPEATED GAIT',(round(22*ratio),round(32*ratio)),cv2.FONT_HERSHEY_SIMPLEX,.55*ratio,(245,245,245),1 if quality=='fast' else 2,cv2.LINE_AA)
             write(frame)
             if i%10==0:

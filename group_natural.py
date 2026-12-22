@@ -50,9 +50,9 @@ def place_runner(frame,rgba,x,ground,scale):
     if right<=left or bottom<=top:return
     matrix[:,2]-=[left,top]
     warped=cv2.warpAffine(rgba,matrix,(right-left,bottom-top),flags=cv2.INTER_LINEAR)
-    alpha=np.clip(warped[:,:,3:4]/255,0,1)
     area=frame[top:bottom,left:right]
-    area[:]=np.clip(area*(1-alpha)+warped[:,:,:3],0,255).astype(np.uint8)
+    inverse=cv2.cvtColor(255-warped[:,:,3],cv2.COLOR_GRAY2BGR)
+    area[:]=cv2.add(cv2.multiply(area,inverse,scale=1/255),warped[:,:,:3])
 
 
 def generate_group_natural(source,destination,paths,progress=lambda _:None,hint=None,quality='fast'):
@@ -107,7 +107,7 @@ def _generate_group(source,destination,paths,progress,hint,cache,quality):
                 for k in depth_order:
                     first,last,cycle,_=cycles[k]
                     j=round((source_index-first)*len(cycle)/(last-first))%len(cycle)
-                    rgba=cycle[j].astype(np.float32)
+                    rgba=cycle[j]
                     x=xout[k,left]*(1-blend)+xout[k,right]*blend
                     s=scale[k,left]*(1-blend)+scale[k,right]*blend
                     place_runner(frame,rgba,x,ground[k],s)
