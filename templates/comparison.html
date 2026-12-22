@@ -1,6 +1,7 @@
 <section id="comparison" class="result-card" hidden>
 <style>
 #comparison[hidden]{display:none}
+#comparison [hidden]{display:none!important}
 #comparison h2{margin:0 0 6px}
 #comparison p{margin:8px 0}
 #comparison .compare-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
@@ -18,8 +19,8 @@
 @media(max-width:400px){ #comparison .compare-fields{gap:6px}#comparison .compare-person{padding:8px}}
 </style>
 <h2>選手比較</h2>
-<p>自分と目標の選手の走りを比べよう。</p>
-<p id="compare-empty" hidden>比較する走者が2人必要です。<a href="/#analyze-form">別々の動画を選んで比較する</a></p>
+<p>自分と最大3人の目標の選手を比較できます。</p>
+<p id="compare-empty" hidden>比較する走者が2人以上必要です。<a href="/?compare=1#analyze-form">選手の動画を追加して比較する</a></p>
 <div id="compare-controls">
 <div class="compare-fields">
   <div class="compare-person">
@@ -35,8 +36,9 @@
     <button type="button" id="compare-peer-video">映像を見る</button>
   </div>
 </div>
+<div id="compare-extra" class="compare-fields" hidden></div>
 <div class="compare-fields">
-  <label>両者の持ちタイムの距離<select id="compare-distance"><option>100</option><option>50</option><option>60</option><option>200</option><option>400</option></select></label>
+  <label>持ちタイムの距離<select id="compare-distance"><option>100</option><option>50</option><option>60</option><option>200</option><option>400</option></select></label>
   <label>映像で比較する区間<select id="compare-phase"><option value="">撮影条件が不明・異なる</option><option value="accel">両者とも真横・加速中</option><option value="side">両者とも真横・一定速</option></select></label>
 </div>
 <p class="compare-help">同じ距離・計時方法の持ちタイムを入力。フォームは同じ走行局面を選んで比較してください。</p>
@@ -66,6 +68,26 @@ document.addEventListener('DOMContentLoaded',()=>{
    if(cls)node.className=cls
    return node
  }
+ const peers=[{select:peer,time:get('peer-time'),video:get('peer-video')}]
+ const extra=get('extra')
+ const remaining=[...runners.keys()].filter(i=>i!==0&&i!==Number(peer.value))
+ const usedClips=new Set([runners[0].clip,runners[Number(peer.value)].clip])
+ const preferred=remaining.filter(i=>{const clip=runners[i].clip;if(usedClips.has(clip))return false;usedClips.add(clip);return true})
+ preferred.push(...remaining.filter(i=>!preferred.includes(i)))
+ for(let index=0;index<Math.min(2,preferred.length);index++){
+   const card=element('div','', 'compare-person')
+   const select=element('select'),time=element('input'),button=element('button','映像を見る')
+   select.add(new Option('比較しない',''))
+   runners.forEach((r,i)=>select.add(new Option(r.label,String(i))))
+   select.value=String(preferred[index])
+   time.type='number';time.min='.01';time.max='86400';time.step='.01';time.inputMode='decimal';time.placeholder='例 11.80'
+   button.type='button'
+   const runnerLabel=element('label','走者'),timeLabel=element('label','持ちタイム（秒・任意）')
+   runnerLabel.append(select);timeLabel.append(time)
+   card.append(element('b','目標の選手 '+(index+2)),runnerLabel,timeLabel,button);extra.append(card)
+   peers.push({select,time,video:button})
+ }
+ extra.hidden=peers.length===1
  const positive=value=>Number.isFinite(Number(value))&&Number(value)>0?Number(value):null
  const format=(value,unit,digits=1)=>value===null?'測定保留':value.toFixed(digits)+unit
  function measure(r){
@@ -83,11 +105,10 @@ document.addEventListener('DOMContentLoaded',()=>{
            posture:run.dataset.posture,
            training:[...run.querySelectorAll('.training-card')].filter(card=>card.querySelector('.training-evidence'))}
  }
- function update(){
-   out.replaceChildren()
-   if(own.value===peer.value){out.append(element('p','別の走者を選んでください。'));return}
-   const a=measure(runners[Number(own.value)]),b=measure(runners[Number(peer.value)])
-   const at=get('self-time'),bt=get('peer-time'),distance=get('distance').value
+ function comparePair(a,target,bt){
+   const b=measure(target)
+   const at=get('self-time'),distance=get('distance').value
+   out.append(element('h3','自分 vs '+target.label))
    if(positive(at.value)&&positive(bt.value)&&at.checkValidity()&&bt.checkValidity()){
      const difference=Number(at.value)-Number(bt.value)
      const summary=element('div','', 'compare-summary')
@@ -96,7 +117,7 @@ document.addEventListener('DOMContentLoaded',()=>{
      out.append(summary)
    }
    const table=element('table'),head=element('tr')
-   for(const title of ['分析項目','自分','目標の選手'])head.append(element('th',title))
+   for(const title of ['分析項目','自分',target.label])head.append(element('th',title))
    const thead=element('thead');thead.append(head);table.append(thead)
    const body=element('tbody')
    function row(name,x,y){
@@ -130,6 +151,18 @@ document.addEventListener('DOMContentLoaded',()=>{
    }else notes.push('同じ局面の映像か確認して、比較する区間を選ぶと歩幅・ピッチの違いを解説します。')
    out.append(element('h3','次に意識すること'))
    notes.forEach(note=>out.append(element('p',note,'compare-advice')))
+ }
+ function update(){
+   out.replaceChildren()
+   const a=measure(runners[Number(own.value)])
+   const seen=new Set([own.value])
+   for(const item of peers){
+     const value=item.select.value
+     if(value==='')continue
+     if(seen.has(value)){out.append(element('p','別の走者を選んでください。'));continue}
+     seen.add(value)
+     comparePair(a,runners[Number(value)],item.time)
+   }
    if(a.training.length){
      out.append(element('h3','自分の映像から見つかった練習課題'))
      a.training.slice(0,2).forEach(card=>{
@@ -142,16 +175,16 @@ document.addEventListener('DOMContentLoaded',()=>{
    }
    out.append(element('p','映像で確認できた特徴からの参考分析です。歩幅やピッチ、体格、スタート、計測条件などが関係するため、タイム差の原因を映像だけで特定することはできません。','compare-help'))
  }
- for(const select of [own,peer])select.addEventListener('change',()=>{
-   get(select===own?'self-time':'peer-time').value=''
-   update()
- })
- panel.addEventListener('input',event=>{if(event.target!==own&&event.target!==peer)update()})
+ own.addEventListener('change',()=>{get('self-time').value='';update()})
+ peers.forEach(item=>item.select.addEventListener('change',()=>{item.time.value='';item.video.disabled=item.select.value==='';update()}))
+ panel.addEventListener('input',event=>{if(event.target.tagName!=='SELECT')update()})
+ get('phase').addEventListener('change',update)
+ get('distance').addEventListener('change',update)
  document.addEventListener('input',event=>{
    if(event.target.matches('.height-input,.measured-left,.measured-right'))update()
  })
  document.addEventListener('click',event=>{if(event.target.matches('.apply-height'))update()})
- for(const [side,select] of [['self',own],['peer',peer]])get(side+'-video').onclick=()=>{
+ for(const {select,video} of [{select:own,video:get('self-video')},...peers])video.onclick=()=>{
    const r=runners[Number(select.value)]
    r.box.querySelectorAll('.picker button')[r.index].click()
    r.box.scrollIntoView({block:'start',behavior:'smooth'})
