@@ -228,6 +228,7 @@ def analyze():
                 f.save(src)
                 begin,cpu = time.monotonic(),time.process_time()
                 compact_fps=request.form.get(f"compact_fps{i}")
+                compact_range=None
                 if compact_fps:
                     try:
                         rate=float(compact_fps)
@@ -235,6 +236,16 @@ def analyze():
                             raise ValueError()
                     except ValueError:
                         raise ValueError("軽量化した動画のコマ数を確認できません。元の動画で再試行してください。")
+                    source_start=request.form.get(f"source_start{i}")
+                    source_end=request.form.get(f"source_end{i}")
+                    if source_start is not None or source_end is not None:
+                        try:
+                            original_start,original_end=float(source_start),float(source_end)
+                            if not 0<=original_start<=3600 or not 0<original_end-original_start<=30.01:
+                                raise ValueError()
+                        except (TypeError,ValueError):
+                            raise ValueError("軽量化した動画のトリミング位置を確認できません。")
+                        compact_range=(original_start,original_end)
                     # Browser recorders produce variable-timestamp media. Normalize
                     # its frame rate so OpenCV can use consistent landing times.
                     normalized=str(Path(folder)/"normalized.mp4")
@@ -243,9 +254,19 @@ def analyze():
                         "-c:v","libx264","-preset","ultrafast","-threads","1","-pix_fmt","yuv420p","-an",normalized],
                         timeout=max(.01,deadline-time.monotonic()),check=True)
                     src=normalized
-                metrics = analysis.analyze_video(src,tmp,None,start,request.form.get(f"condition{i}"),deadline,
-                                                 request.form.get("mode")!="detail",end=end)
-                if end is not None:
+                    row["compacted"]=True
+                fast=request.form.get("mode")!="detail"
+                condition=request.form.get(f"condition{i}")
+                try:
+                    metrics = analysis.analyze_video(src,tmp,None,start,condition,deadline,fast,end=end)
+                except analysis.NoRunnerDetected:
+                    if not fast or deadline-time.monotonic()<30:
+                        raise
+                    metrics = analysis.analyze_video(src,tmp,None,start,condition,deadline,fast,end=end,high_res=True)
+                    row["retried_tracking"]=True
+                if compact_range:
+                    row.update(trim_start=round(compact_range[0],2),trim_end=round(compact_range[1],2))
+                elif end is not None:
                     row.update(trim_start=round(start,2),trim_end=round(end,2))
                 subprocess.run([shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe(),
                     "-loglevel","error","-i",tmp,"-c:v","libx264","-preset","ultrafast","-threads","1",

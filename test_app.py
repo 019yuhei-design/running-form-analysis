@@ -15,6 +15,15 @@ def pose(x):
 
 
 class Tests(unittest.TestCase):
+    def test_tracking_failure_retries_with_higher_resolution(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        from analysis import NoRunnerDetected
+        with patch("analysis.analyze_video",side_effect=NoRunnerDetected("追跡できませんでした")) as analyze:
+            response=app.test_client().post("/analyze",data={"videos":(BytesIO(b"test"),"test.mp4")})
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(analyze.call_count,2)
+        self.assertTrue(analyze.call_args.kwargs["high_res"])
     def test_comparison_template_renders_when_analysis_fails(self):
         from flask import render_template
         with app.test_request_context('/analyze'):

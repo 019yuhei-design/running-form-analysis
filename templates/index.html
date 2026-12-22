@@ -123,7 +123,9 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <select class="condition"><option value="">指定なし（全員の特徴）</option><option value="accel">真横から・加速中</option><option value="side">真横から・一定の速さ</option><option value="other">その他（骨格表示のみ）</option></select></label>
 </details></article></template>
 <div id="actions" hidden>
-<details><summary>画質設定（自動）</summary><select name="mode"><option value="fast">自動（短い動画は精細）</option><option value="detail">精細（全コマ・遠くの走者向け）</option></select><label><input id="compact-video" type="checkbox" checked style="min-height:0"> 大きい動画を軽量化して送信</label><p class="note">高容量の短い動画だけ端末内で変換します。変換に時間がかかる場合や、対応していない端末では元の動画で解析します。</p></details>
+<label style="background:#edf8f4;border-radius:10px;padding:12px"><input id="compact-video" type="checkbox" checked style="min-height:0"> 重い動画を自動で軽量化（おすすめ）</label>
+<p class="note">容量が大きい動画は、選んだ区間だけを圧縮して送信します。対応していない端末では元の動画を使います。</p>
+<details><summary>解析の画質設定</summary><select name="mode"><option value="fast">自動（短い動画は精細）</option><option value="detail">精細（全コマ・遠くの走者向け）</option></select></details>
 <button type="submit">全員を分析する</button>
 <p id="state" role="status"></p></div>
 <details><summary>動画の取り扱い</summary><p class="note">使用許可のある動画を送信してください。元動画は処理後に削除します。結果の再生期限は30分です。</p></details>
@@ -226,10 +228,9 @@ files.onchange=()=>{
  })
 }
 if(new URLSearchParams(location.search).get('compare')==='1'){kind.value='two';kind.dispatchEvent(new Event('change'))}
-async function compactVideo(file,preview,force){
+async function compactVideo(file,preview,force,rangeStart=0,rangeEnd=null){
  const noChange={file,fps:0}
  if(!preview||!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream||!preview.requestVideoFrameCallback)return noChange
- if(file.size<(force?10:30)*1024*1024)return noChange
  if(preview.readyState<1&&!preview.error){
    await new Promise(resolve=>{
      const finish=()=>{clearTimeout(timer);preview.removeEventListener('loadedmetadata',finish);preview.removeEventListener('error',finish);resolve()}
@@ -237,26 +238,42 @@ async function compactVideo(file,preview,force){
      preview.addEventListener('loadedmetadata',finish);preview.addEventListener('error',finish)
    })
  }
- if(!Number.isFinite(preview.duration)||preview.duration<=0||preview.duration>30||(!force&&preview.duration>15))return noChange
+ if(!Number.isFinite(preview.duration)||preview.duration<=0)return noChange
+ const start=rangeStart,end=Math.min(rangeEnd??preview.duration,preview.duration),length=end-start
+ if(!Number.isFinite(length)||length<1||length>30.01)return noChange
+ const largeResolution=Math.max(preview.videoWidth,preview.videoHeight)>1920
+ const trimmed=length<preview.duration-.25
+ if(!force&&!largeResolution&&file.size<15*1024*1024&&!(trimmed&&file.size>=5*1024*1024))return noChange
  const mime=['video/mp4;codecs=avc1.42001f','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))
  if(!mime)return noChange
  const video=document.createElement('video'),canvas=document.createElement('canvas')
  const factor=Math.min(1,960/Math.max(preview.videoWidth,preview.videoHeight))
  canvas.width=Math.max(2,Math.floor(preview.videoWidth*factor/2)*2)
  canvas.height=Math.max(2,Math.floor(preview.videoHeight*factor/2)*2)
- video.muted=true;video.playsInline=true;video.src=preview.src
+ video.muted=true;video.playsInline=true;video.preload='auto';video.src=preview.src
  const stream=canvas.captureStream(0),track=stream.getVideoTracks()[0]
  if(!track||!track.requestFrame){stream.getTracks().forEach(t=>t.stop());return noChange}
  let recorder,callback,timeout,frames=0,first,last,missed=0,previousFrame
  const chunks=[]
  try{
+   const waitFor=event=>new Promise((resolve,reject)=>{
+     const done=()=>{clearTimeout(timer);video.removeEventListener(event,done);video.removeEventListener('error',fail);resolve()}
+     const fail=()=>{clearTimeout(timer);video.removeEventListener(event,done);video.removeEventListener('error',fail);reject(Error())}
+     const timer=setTimeout(fail,5000)
+     video.addEventListener(event,done,{once:true});video.addEventListener('error',fail,{once:true})
+   })
+   if(video.readyState<1)await waitFor('loadedmetadata')
+   if(start>0){const seeked=waitFor('seeked');video.currentTime=start;await seeked}
    recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:2500000})
    recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
    const recorded=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=reject})
-   const finished=new Promise((resolve,reject)=>{video.onended=resolve;video.onerror=reject;timeout=setTimeout(()=>reject(Error()),(preview.duration+8)*1000)})
+   let finish
+   const finished=new Promise((resolve,reject)=>{finish=resolve;video.onended=resolve;video.onerror=reject;timeout=setTimeout(()=>reject(Error()),(length+8)*1000)})
    recorded.catch(()=>{});finished.catch(()=>{})
    const draw=(_,meta)=>{
      if(video.ended)return
+     if(meta.mediaTime>=end){finish();return}
+     if(meta.mediaTime<start-.02){callback=video.requestVideoFrameCallback(draw);return}
      if(first===undefined)first=meta.mediaTime
      last=meta.mediaTime
      if(previousFrame!==undefined)missed+=Math.max(0,meta.presentedFrames-previousFrame-1)
@@ -267,10 +284,10 @@ async function compactVideo(file,preview,force){
    await video.play();recorder.start();callback=video.requestVideoFrameCallback(draw)
    await finished;recorder.stop();await recorded
    const fps=(frames+missed-1)/(last-first)
-   if(!Number.isFinite(fps)||fps<12||fps>60.5||missed>Math.max(2,frames*.05)||first>.2||preview.duration-last>.2)return noChange
+   if(!Number.isFinite(fps)||fps<12||fps>60.5||missed>Math.max(2,frames*.05)||first-start>.2||end-last>.2)return noChange
    const blob=new Blob(chunks,{type:mime}),ext=mime.startsWith('video/mp4')?'mp4':'webm'
-   if(!blob.size||blob.size>file.size*.8)return noChange
-   return {file:new File([blob],file.name.replace(/\.[^.]+$/,'')+'.'+ext,{type:mime}),fps:fps.toFixed(2)}
+   if(!blob.size||(!largeResolution&&blob.size>file.size*.8))return noChange
+   return {file:new File([blob],file.name.replace(/\.[^.]+$/,'')+'.'+ext,{type:mime}),fps:fps.toFixed(2),start,end}
  }catch{return noChange}
  finally{
    clearTimeout(timeout);if(callback!==undefined)video.cancelVideoFrameCallback(callback)
@@ -295,16 +312,27 @@ form.onsubmit=async e=>{
    const previews=Array.from(clips.querySelectorAll('video'))
    body.delete('videos')
    for(let i=0;i<originals.length;i++){
-     stage='動画を準備中（'+(i+1)+'/'+originals.length+'）… '
-     const item=enable?await compactVideo(originals[i],previews[i],force):{file:originals[i],fps:0}
+     stage=(enable?'動画を確認・必要なら軽量化中':'動画を準備中')+'（'+(i+1)+'/'+originals.length+'）… '
+     const sourceStart=Number(body.get('start'+i)||0)
+     const sourceEnd=body.has('end'+i)?Number(body.get('end'+i)):null
+     const item=enable?await compactVideo(originals[i],previews[i],force,sourceStart,sourceEnd):{file:originals[i],fps:0}
      selected.push(item);body.append('videos',item.file)
-     if(item.fps)body.set('compact_fps'+i,item.fps)
+     if(item.fps){
+       body.set('compact_fps'+i,item.fps)
+       body.set('source_start'+i,item.start)
+       body.set('source_end'+i,item.end)
+       body.set('start'+i,0)
+       body.delete('end'+i)
+     }
    }
    if(selected.reduce((sum,item)=>sum+item.file.size,0)>120*1024*1024){
      clearInterval(timer);files.disabled=btn.disabled=kind.disabled=false;targetFiles.forEach(input=>input.disabled=kind.value!=='two');modeButtons.forEach(button=>button.disabled=false)
      statusBox.textContent='送信時120MBを超えています。短い動画を選んでください。';return
    }
-   stage='全員の走りを分析中… '
+   const beforeSize=originals.reduce((sum,file)=>sum+file.size,0)
+   const afterSize=selected.reduce((sum,item)=>sum+item.file.size,0)
+   const sizeText=selected.some(item=>item.fps)?'軽量化完了（'+(beforeSize/1048576).toFixed(1)+' → '+(afterSize/1048576).toFixed(2)+' MB）・':''
+   stage=sizeText+'解析中… '
    const res=await fetch('/analyze',{method:'POST',body})
    if(!res.ok)throw Error()
    const page=await res.text()
