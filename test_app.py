@@ -127,6 +127,9 @@ class Tests(unittest.TestCase):
         posture={"label":"前傾を保てています","message":"安定"}
         reach=choose_training(.8,.1,None,"side",posture,True)
         rhythm=choose_training(.1,.4,None,"side",posture,True)
+        self.assertEqual(reach[0]["running"]["distance"],20)
+        self.assertNotEqual(reach[0]["running"]["sets"],rhythm[0]["running"]["sets"])
+        self.assertTrue(reach[0]["running"]["rest"])
         asymmetry=choose_training(.1,.1,25,"side",posture,True)
         self.assertEqual(reach[0]["title"],"接地・足を戻す")
         self.assertEqual(rhythm[0]["title"],"脚の切り替え・リズム")
@@ -294,6 +297,13 @@ class Tests(unittest.TestCase):
         self.assertTrue(directional_disagreement({"left_to_right":1.2,"right_to_left":.6}))
         self.assertFalse(directional_disagreement({"left_to_right":1.1,"right_to_left":1.2}))
 
+    def test_single_direction_consensus(self):
+        from analysis import agreeing_step_estimates
+        self.assertEqual(agreeing_step_estimates(
+            {"left_to_right":2.0,"right_to_left":.6},
+            {"left_to_right":2.1,"right_to_left":1.8}),{"left_to_right":2.05})
+        self.assertEqual(agreeing_step_estimates({"left_to_right":2.0},{}),{})
+
     def test_confirmed_ground_contacts(self):
         from analysis import confirmed_contact_distances
         feet,positions=[],[]
@@ -345,6 +355,12 @@ class Tests(unittest.TestCase):
         run.ground_samples=feet[:7]+[None]*(len(feet)-7)
         run.metric_positions=positions
         self.assertEqual(run.summary(None,20)["directional"],{"left_to_right":1.5})
+        run.view_projections=[None]*len(feet)
+        recovered=run.summary(None,20)
+        self.assertEqual(recovered["directional"],{"left_to_right":1.5})
+        self.assertTrue(recovered["contacts"]["left_to_right"]["unadjusted"])
+        self.assertTrue(recovered["stride_uncertain"])
+        run.view_projections=[]
         self.assertEqual(run.summary("other",20)["directional"],{})
         from unittest.mock import patch
         with patch("analysis.integrated_contact_distances",return_value={"left_to_right":.6,"right_to_left":1.8}), \
