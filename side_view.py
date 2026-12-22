@@ -23,6 +23,18 @@ def region(frame, box):
     return cv2.warpAffine(frame, transform, (512, 512), borderMode=cv2.BORDER_CONSTANT)
 
 
+def pose_inside_region(landmarks,box):
+    if box is None:
+        return True
+    torso=[landmarks[i] for i in (11,12,23,24) if landmarks[i].visibility>=.3]
+    if len(torso)<2:
+        return False
+    _,_,w,h=box
+    side=max(w,h)*1.65
+    center_x=np.mean([p.x for p in torso]); center_y=np.mean([p.y for p in torso])
+    return abs(center_x-.5)<=w*.65/side+.035 and abs(center_y-.5)<=h*.65/side+.035
+
+
 def estimate(source, boxes, progress, window=None, sample_rate=18):
     cap = cv2.VideoCapture(str(source))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
@@ -52,7 +64,7 @@ def estimate(source, boxes, progress, window=None, sample_rate=18):
                     frame = region(frame, boxes[i])
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 result = detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), round(i*1000/fps))
-                if result.pose_world_landmarks:
+                if result.pose_world_landmarks and result.pose_landmarks and pose_inside_region(result.pose_landmarks[0],None if boxes is None else boxes[i]):
                     landmarks = result.pose_world_landmarks[0]
                     points = np.array([[p.x, p.y, p.z] for p in landmarks])
                     visible = np.array([p.visibility for p in landmarks])

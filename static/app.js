@@ -19,24 +19,85 @@
     selected.add(best);
   }
   const timeLabel=value=>{const s=Math.max(0,Math.floor(value||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
+  function clothingSignature(person,image){
+    const [x,y,w,h]=person.box;
+    const torso=person.skeleton?.slice(11,25).filter((_,i)=>[0,1,12,13].includes(i)).filter(j=>j[2]>.45);
+    let left=x+w*.25,right=x+w*.75,top=y+h*.23,bottom=y+h*.49;
+    if(torso?.length===4){
+      left=Math.min(...torso.map(j=>j[0]));right=Math.max(...torso.map(j=>j[0]));
+      top=Math.min(...torso.map(j=>j[1]));bottom=Math.max(...torso.map(j=>j[1]));
+    }
+    if(right-left<3||bottom-top<3)return null;
+    const sample=document.createElement('canvas');sample.width=12;sample.height=12;
+    const context=sample.getContext('2d',{willReadFrequently:true});
+    context.drawImage(image,left,top,right-left,bottom-top,0,0,12,12);
+    const pixels=context.getImageData(0,0,12,12).data,hist=Array(18).fill(0);
+    for(let i=0;i<pixels.length;i+=4){
+      const [r,g,b]=[pixels[i],pixels[i+1],pixels[i+2]],max=Math.max(r,g,b),min=Math.min(r,g,b),d=max-min;
+      if(max<65){hist[0]++;continue;}
+      if(d<35){hist[max>190?1:2]++;continue;}
+      const hue=((max===r?(g-b)/d:max===g?2+(b-r)/d:4+(r-g)/d)+6)%6;
+      hist[3+Math.min(14,Math.floor(hue*2.5))]++;
+    }
+    return hist.map(v=>v/144);
+  }
+  function overlap(a,b){
+    const intersection=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));
+    return intersection/Math.max(1,a[2]*a[3]+b[2]*b[3]-intersection);
+  }
+  function matchScore(old,person){
+    const dt=Math.abs(old.time-person.time),iou=overlap(old.box,person.box);
+    if(dt<.16)return iou>.42?1+iou:0;
+    if(!old.appearance||!person.appearance)return 0;
+    const similarity=old.appearance.reduce((sum,v,i)=>sum+Math.sqrt(v*person.appearance[i]),0);
+    const [ax,ay,aw,ah]=old.box,[bx,by,bw,bh]=person.box;
+    const distance=Math.hypot(ax+aw/2-bx-bw/2,ay+ah/2-by-bh/2)/Math.max(ah,bh,1);
+    if(dt<.6&&similarity>.79&&distance<.8)return similarity+.18*Math.max(0,1-distance);
+    if(similarity>.95&&dt<3&&distance<Math.min(4,1+dt*1.5))return similarity;
+    return 0;
+  }
+  function mergeCandidates(found){
+    const previous=candidates.slice(),used=new Set();
+    const matches=[];
+    for(let j=0;j<found.length;j++){
+      const scores=previous.map((old,i)=>({i,score:matchScore(old,found[j])})).sort((a,b)=>b.score-a.score);
+      if(scores[0]?.score>0&&scores[0].score-(scores[1]?.score||0)>.12)matches.push({j,...scores[0]});
+    }
+    matches.sort((a,b)=>b.score-a.score);
+    const accepted=new Set();
+    for(const {j,i} of matches){
+      if(used.has(i))continue;
+      const rival=matches.find(m=>m.i===i&&m.j!==j);
+      if(rival&&matches.find(m=>m.j===j).score-rival.score<.12)continue;
+      const old=previous[i],person=found[j];
+      candidates[i]={...person,anchors:old.anchors||[{box:old.box,time:old.time}]};
+      used.add(i);accepted.add(j);
+    }
+    const sameScene=!previous.length||previous.some(old=>Math.abs(old.time-(found[0]?.time??old.time))<.16);
+    for(let j=0;sameScene&&j<found.length&&candidates.length<8;j++)if(!accepted.has(j)){
+      if(previous.some(old=>matchScore(old,found[j])>0))continue;
+      // Do not assign an existing number to uncertain detections.
+      candidates.push({...found[j],anchors:[{box:found[j].box,time:found[j].time}]});
+    }
+  }
   function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
   function update(){
     const ready=!!(file&&video.videoWidth);
     $('generate').disabled=busy||detecting||!chosen().length;
     $('file').disabled=busy;
     $('detect').disabled=busy||detecting||!ready;
-    $('more').disabled=busy||detecting||!ready||candidates.length>=8;
+    $('more').disabled=busy||detecting||!ready;
     $('manual').disabled=busy||!ready;
     $('play').disabled=busy||!ready;slider.disabled=busy||!ready;
     $('all').disabled=busy||!candidates.length; $('clear').disabled=busy||!selected.size;
     document.querySelectorAll('input[name="scope"],input[name="mode"],input[name="quality"]').forEach(node=>node.disabled=busy);
     $('count').textContent=`${selected.size}人選択`;
     $('manual').classList.toggle('manual-active',manual);
-    $('manual').textContent=manual?'手動指定中':'手動で囲む';
+    $('manual').textContent=manual?'手動指定中':selected.size===1?`選手${[...selected][0]+1}の位置を修正`:'手動で囲む';
     const list=$('runners');list.replaceChildren();
     candidates.forEach((candidate,i)=>{
       const button=document.createElement('button');button.type='button';button.className='runner';
-      button.textContent=`選手${i+1}`;button.disabled=busy;button.classList.toggle('active',selected.has(i));
+      button.textContent=`選手${i+1}`;button.disabled=busy||detecting;button.classList.toggle('active',selected.has(i));
       button.setAttribute('aria-pressed',String(selected.has(i)));button.addEventListener('click',()=>toggle(i));list.append(button);
     });
     draw();
@@ -45,12 +106,14 @@
     if(busy)return;
     if(scope()==='one'){selected.clear();selected.add(index);}
     else if(selected.has(index))selected.delete(index);else selected.add(index);
+    reference=(candidates[index].anchors?.at(-1)||candidates[index]).time;
     if(Math.abs(video.currentTime-candidates[index].time)>.16){video.pause();video.currentTime=candidates[index].time;}
     message(selected.size?`${selected.size}人を選択しました。動画を生成できます。`:'映像の選手をタップしてください。');update();
   }
   function tagPositions(){
     const radius=17*canvas.width/Math.max(canvas.clientWidth,1),placed=[];
     return candidates.map(person=>{
+      if(Math.abs(video.currentTime-person.time)>.16)return null;
       const [x,y,w,h]=person.box;
       const head=person.skeleton?.[0];
       const baseX=head&&head[2]>.4?head[0]:x+w/2;
@@ -116,9 +179,9 @@
   async function detectPeople(thorough=false,autoScene=false){
     if(!file||video.readyState<2||busy||detecting)return;
     video.pause();manual=false;detecting=true;const serial=++sequence;let at=video.currentTime;
-    const keep=thorough?chosen().filter(person=>Math.abs(person.time-at)<.16):[];
+    const wasEmpty=!candidates.length;
     const selectAll=scope()==='multi'&&selected.size===candidates.length;
-    resetCandidates();$('videoHint').textContent='この場面に映る選手を探しています…';message('選手を自動検出中…');update();
+    $('videoHint').textContent='この場面に映る選手を探しています…';message('選手を自動検出中…');update();
     try{
       async function recognize(expanded){
         const image=document.createElement('canvas');const ratio=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));
@@ -161,22 +224,20 @@
       }
       if(serial!==sequence)return;
       const sx=video.videoWidth/data.width,sy=video.videoHeight/data.height;
-      candidates=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),skeleton:person.skeleton?.map(([x,y,visibility])=>[x*sx,y*sy,visibility]),score:person.score,time:at}));
-      reference=at;
-      for(const old of keep){
-        let best=-1,score=.35;
-        candidates.forEach((person,index)=>{const a=old.box,b=person.box;const overlap=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));const iou=overlap/Math.max(1,a[2]*a[3]+b[2]*b[3]-overlap);if(iou>score){score=iou;best=index;}});
-        if(best>=0)selected.add(best);
-      }
-      if(!selected.size||selectAll)autoSelect();
-      $('videoHint').textContent=candidates.length?`${candidates.length}人を認識しました。番号から選択を変更できます。`:'選手が見つかりません。手動で囲むか別の場面を選んでください。';
-      message(candidates.length?`AIが${selected.size}人を自動選択しました。そのまま生成できます。`:'選手を認識できませんでした。');
+      const found=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),skeleton:person.skeleton?.map(([x,y,visibility])=>[x*sx,y*sy,visibility]),score:person.score,time:at}));
+      found.forEach(person=>person.appearance=clothingSignature(person,video));
+      mergeCandidates(found);
+      if(wasEmpty){reference=at;autoSelect();}
+      else if(selectAll&&found.length) candidates.forEach((_,i)=>selected.add(i));
+      const visible=candidates.filter(person=>Math.abs(person.time-at)<.16).length;
+      $('videoHint').textContent=visible?`${visible}人を認識しました。登録済みの番号は維持しています。`:'この場面で登録済みの選手を確認できませんでした。番号は維持しています。';
+      message(selected.size?`${selected.size}人の選択を保持しています。そのまま生成できます。`:'選手の番号をタップしてください。');
     }catch(error){if(serial===sequence){message(error.message,true);$('videoHint').textContent='別の場面で再検出するか、手動で囲んでください。';}}
     finally{if(serial===sequence){detecting=false;update();}}
   }
   $('detect').addEventListener('click',()=>detectPeople(false));
   $('more').addEventListener('click',()=>detectPeople(true));
-  $('manual').addEventListener('click',()=>{manual=!manual;video.pause();$('videoHint').textContent=manual?'選手の頭から足までドラッグして囲んでください。':'検出した選手をタップして選択できます。';update();});
+  $('manual').addEventListener('click',()=>{manual=!manual;video.pause();$('videoHint').textContent=manual?(selected.size===1?`選手${[...selected][0]+1}の全身を囲んで、同じ番号の位置を修正します。`:'選手の頭から足までドラッグして囲んでください。'):'検出した選手をタップして選択できます。';update();});
   canvas.addEventListener('pointerdown',event=>{
     if(!file||busy||detecting)return;
     video.pause();canvas.setPointerCapture(event.pointerId);drawing={start:point(event),box:null};event.preventDefault();
@@ -187,11 +248,19 @@
     const p=point(event),box=boxBetween(drawing.start,p);drawing=null;
     if(manual){
       if(box[2]<8||box[3]<12){message('全身を囲むようにドラッグしてください。',true);draw();return;}
+      if(selected.size===1){
+        const index=[...selected][0],time=video.currentTime,old=candidates[index];
+        const person={box,time};
+        const anchors=(old.anchors||[{box:old.box,time:old.time}]).filter(anchor=>Math.abs(anchor.time-time)>.16);
+        candidates[index]={...person,appearance:clothingSignature(person,video),anchors:[...anchors,{box,time}]};
+        reference=time;manual=false;message(`選手${index+1}の位置を修正しました。`);update();return;
+      }
       if(candidates.length>=8){message('選手は8人までです。再検出または選択解除後に指定してください。',true);return;}
-      candidates.push({box,time:video.currentTime});reference=video.currentTime;toggle(candidates.length-1);return;
+      const person={box,time:video.currentTime};person.appearance=clothingSignature(person,video);
+      candidates.push(person);reference=video.currentTime;toggle(candidates.length-1);return;
     }
     const tags=tagPositions();
-    const hits=candidates.map((person,i)=>{const tag=tags[i];const [x,y,w,h]=person.box;const distance=(p[0]-tag.x)**2+(p[1]-tag.y)**2;const tagHit=distance<=(tag.radius*1.45)**2;const joints=person.skeleton?.filter(j=>j[2]>.3)||[];const bodyDistance=joints.length?Math.min(...joints.map(j=>(p[0]-j[0])**2+(p[1]-j[1])**2)):(p[0]-x-w/2)**2+(p[1]-y-h/2)**2;return {person,i,tagHit,distance,bodyDistance,inside:p[0]>=x&&p[0]<=x+w&&p[1]>=y&&p[1]<=y+h};}).filter(hit=>Math.abs(video.currentTime-hit.person.time)<.16&&(hit.tagHit||hit.inside));
+    const hits=candidates.map((person,i)=>{const tag=tags[i];if(!tag)return null;const [x,y,w,h]=person.box;const distance=(p[0]-tag.x)**2+(p[1]-tag.y)**2;const tagHit=distance<=(tag.radius*1.45)**2;const joints=person.skeleton?.filter(j=>j[2]>.3)||[];const bodyDistance=joints.length?Math.min(...joints.map(j=>(p[0]-j[0])**2+(p[1]-j[1])**2)):(p[0]-x-w/2)**2+(p[1]-y-h/2)**2;return {person,i,tagHit,distance,bodyDistance,inside:p[0]>=x&&p[0]<=x+w&&p[1]>=y&&p[1]<=y+h};}).filter(hit=>hit&&(hit.tagHit||hit.inside));
     if(hits.length){hits.sort((a,b)=>Number(b.tagHit)-Number(a.tagHit)||(a.tagHit?a.distance-b.distance:a.bodyDistance-b.bodyDistance));toggle(hits[0].i);}
     else message('選手の枠をタップするか、この場面を検出してください。');
   });
@@ -253,7 +322,7 @@
     try{
       async function start(){const data=await sendVideo();const frame=time=>Math.min(data.frames-1,Math.max(0,Math.round(time*data.fps)));
         const sx=data.width/video.videoWidth,sy=data.height/video.videoHeight;
-        const body={upload:data.upload,runners:people.map(person=>[{frame:frame(person.time),box:person.box.map((value,index)=>value*(index%2===0?sx:sy))}]),mode,quality:q,reference:frame(reference)};
+        const body={upload:data.upload,runners:people.map(person=>(person.anchors||[person]).map(anchor=>({frame:frame(anchor.time),box:anchor.box.map((value,index)=>value*(index%2===0?sx:sy))}))),mode,quality:q,reference:frame(reference)};
         return fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
       let send=await start();if(send.status===404){upload=null;send=await start();}
       const result=await send.json();if(!send.ok){if(send.status===404)upload=null;throw new Error(result.error||'生成を開始できませんでした。');}

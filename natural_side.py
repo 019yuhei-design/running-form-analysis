@@ -11,7 +11,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from mediapipe.tasks.python import BaseOptions, vision
 
-from side_view import MODEL, SIZE, estimate, prepare, region
+from side_view import MODEL, SIZE, estimate, prepare, region, pose_inside_region
 from photo_side import reference_image
 from web_encoder import video_encoder, output_size
 
@@ -85,6 +85,8 @@ def cutouts(source,boxes,first,last,fps,compact=False,sample_rate=18):
                 result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,
                     data=cv2.cvtColor(photo,cv2.COLOR_BGR2RGB)),round((i-first)*1000/fps))
                 if not result.pose_landmarks or not result.segmentation_masks:
+                    continue
+                if not pose_inside_region(result.pose_landmarks[0],None if boxes is None else boxes[i]):
                     continue
                 alpha=np.uint8(np.clip(result.segmentation_masks[0].numpy_view().copy().squeeze(),0,1)*255)
                 p=np.array([[landmark.x*512,landmark.y*512] for landmark in result.pose_landmarks[0]])
@@ -306,7 +308,7 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
                 if index not in indices:continue
                 photo=region(frame,boxes[index]) if boxes is not None else cv2.resize(frame,(512,512))
                 result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(photo,cv2.COLOR_BGR2RGB)),round(index*1000/fps))
-                if result.pose_world_landmarks and result.pose_landmarks and result.segmentation_masks:
+                if result.pose_world_landmarks and result.pose_landmarks and result.segmentation_masks and pose_inside_region(result.pose_landmarks[0],None if boxes is None else boxes[index]):
                     world=result.pose_world_landmarks[0]
                     poses[index]=(np.array([[p.x,p.y,p.z] for p in world]),np.array([p.visibility for p in world]))
                     p=np.array([[landmark.x*512,landmark.y*512] for landmark in result.pose_landmarks[0]])

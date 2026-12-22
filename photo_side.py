@@ -11,7 +11,7 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from mediapipe.tasks.python import BaseOptions, vision
-from side_view import MODEL, SIZE, estimate, prepare, region
+from side_view import MODEL, SIZE, estimate, prepare, region, pose_inside_region
 
 
 def reference_image(source, index, box, boxes=None):
@@ -28,7 +28,7 @@ def reference_image(source, index, box, boxes=None):
     with vision.PoseLandmarker.create_from_options(options) as detector:
         result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,
                                          data=cv2.cvtColor(photo, cv2.COLOR_BGR2RGB)))
-    if not result.pose_landmarks:
+    if not result.pose_landmarks or not pose_inside_region(result.pose_landmarks[0],box):
         raise RuntimeError('参考フレームの選手を検出できませんでした。')
     points = np.array([[p.x*512, p.y*512] for p in result.pose_landmarks[0]])
     alpha = np.clip(result.segmentation_masks[0].numpy_view().copy().squeeze(), 0, 1)

@@ -36,6 +36,21 @@ def group_reframe(frame,box,fraction=.72,size=(960,540)):
                           flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,borderValue=(20,20,20))
 
 
+def jersey_signature(frame,box):
+    x,y,w,h=box
+    height,width=frame.shape[:2]
+    left=max(0,int(x+w*.26)); right=min(width,int(x+w*.74))
+    top=max(0,int(y+h*.19)); bottom=min(height,int(y+h*.51))
+    if right-left<4 or bottom-top<4:
+        return None
+    patch=cv2.cvtColor(frame[top:bottom,left:right],cv2.COLOR_BGR2HSV)
+    saturated=(patch[:,:,1]>65)&(patch[:,:,2]>45)
+    if saturated.mean()<.28:
+        return None
+    hist=np.bincount((patch[:,:,0][saturated]//15).ravel(),minlength=12).astype(np.float32)
+    return hist/max(hist.sum(),1)
+
+
 def track_athlete(source,anchors,count,progress=lambda _:None,window=None,fast=True):
     """Track independently in both directions from explicit manual positions."""
     first,last=window or (0,count)
@@ -74,6 +89,9 @@ def track_athlete(source,anchors,count,progress=lambda _:None,window=None,fast=T
                 if initial[2]<2 or initial[3]<2:
                     continue
                 tracker.init(cv2.resize(frame,shape),initial)
+                jersey=jersey_signature(frame,anchors[start])
+                mismatches=0
+                previous_box=np.asarray(anchors[start],dtype=float)
                 for i in range(start+direction,stop,direction):
                     if direction==-1:
                         if abs(i-start)%stride:
@@ -87,8 +105,19 @@ def track_athlete(source,anchors,count,progress=lambda _:None,window=None,fast=T
                     ok,box=tracker.update(cv2.resize(frame,shape))
                     if not ok:
                         break
+                    converted=np.asarray(box,dtype=float)/scale
+                    signature=jersey_signature(frame,converted) if jersey is not None else None
+                    if jersey is not None and signature is not None:
+                        affinity=float(np.sqrt(jersey*signature).sum())
+                        if affinity<.43:
+                            mismatches+=1
+                            if mismatches>=2:break
+                            continue
+                    if np.linalg.norm((converted[:2]+converted[2:]/2)-(previous_box[:2]+previous_box[2:]/2))>max(previous_box[3]*1.1,converted[3]*1.1):
+                        break
+                    mismatches=0
+                    previous_box=converted
                     if i not in anchors:
-                        converted=np.asarray(box,dtype=float)/scale
                         if i in result:
                             # Prefer the estimate nearest its manual anchor.
                             midpoint=(start+previous)/2 if direction==-1 else (start+following)/2
