@@ -22,13 +22,16 @@ def select_cycle(poses, fps, boxes, hint=None):
     points=plane[:,joints]
     points-=points[:,6:8].mean(axis=1,keepdims=True)
     side=np.zeros(len(poses))
+    visibility=np.zeros(len(poses))
     for i,pose in enumerate(poses):
         if pose is not None:
             p,vis=pose
             lateral=(p[12]-p[11])+(p[24]-p[23])
             side[i]=lateral[2]/max(np.linalg.norm(lateral[[0,2]]),.001)
+            visibility[i]=float(np.mean(vis[[11,12,23,24,25,26,27,28,31,32]]))
     detected=np.array([i for i,p in enumerate(poses) if p is not None])
     side=np.interp(np.arange(len(side)),detected,side[detected])
+    visibility=np.interp(np.arange(len(visibility)),detected,visibility[detected])
     candidates=[]
     for first in detected:
         endpoints=detected[(detected-first>=max(5,round(fps*.45)))&(detected-first<=round(fps*2.8))]
@@ -42,6 +45,9 @@ def select_cycle(poses, fps, boxes, hint=None):
             profile=abs(float(np.mean(section)))
             if profile<.55:
                 continue
+            clear=float(np.quantile(visibility[first:last+1],.2))
+            if clear<.28:
+                continue
             error=np.sqrt(np.mean((points[first]-points[last])**2))/100
             height=1 if boxes is None else min(1,float(np.mean(boxes[first:last+1,3]))/420)
             proximity=0 if hint is None else abs((first+last)/2-hint)/max(len(poses),1)
@@ -51,7 +57,7 @@ def select_cycle(poses, fps, boxes, hint=None):
             angle_variation=float(np.std(section))
             # Prioritize matching body positions at the loop boundary. A long
             # interval with mismatched leg positions creates a visible jump.
-            score=1.45*error+.85*(1-profile)+.30*edge_penalty+.30*angle_variation+.30*(1-height)+.4*proximity-.12*min(period/fps,2.6)
+            score=1.45*error+.85*(1-profile)+.30*edge_penalty+.30*angle_variation+.55*(1-clear)+.30*(1-height)+.4*proximity-.12*min(period/fps,2.6)
             candidates.append((score,first,last))
     if not candidates:
         raise RuntimeError('真横から映った走りの周期を検出できませんでした。')
@@ -86,7 +92,8 @@ def cutouts(source,boxes,first,last,fps,compact=False,sample_rate=18):
                 shoulder=(p[11]+p[12])/2
                 torso=np.linalg.norm(hip-shoulder)
                 foot=np.max(p[[27,28,29,30,31,32],1])
-                samples.append((photo,alpha,hip,torso,foot,p[[29,30,31,32]]))
+                facing=p[0,0]-np.mean(p[[7,8],0])
+                samples.append((photo,alpha,hip,torso,foot,p[[29,30,31,32]],facing))
     finally:
         cap.release()
     return finish_cutouts(samples,first,last,fps,compact)
@@ -102,7 +109,7 @@ def finish_cutouts(samples,first,last,fps,compact):
     ground_offset=float(np.quantile(foot_offsets,.9))
     support=gaussian_filter1d(maximum_filter1d(foot_offsets,size=3,mode='nearest'),1.0)
     cut=[]
-    for i,(photo,alpha,hip,_,_,_) in enumerate(samples):
+    for i,(photo,alpha,hip,_,_,_,_) in enumerate(samples):
         scale=scales[i]
         hip_y=440-ground_offset-np.clip(support[i]-ground_offset,-12,12)
         matrix=np.float32([[scale,0,256-scale*hips[i,0]],[0,scale,hip_y-scale*hips[i,1]]])
@@ -118,8 +125,15 @@ def finish_cutouts(samples,first,last,fps,compact):
     feet=np.array([(s[5]-s[2])*scales[i] for i,s in enumerate(samples)])
     velocities=np.diff(feet[:,:,0],axis=0)*fps*(len(samples)-1)/max(1,last-first)
     stance=(feet[:-1,:,1]>ground_offset-24)&(feet[1:,:,1]>ground_offset-24)
-    contact=-velocities[stance&(velocities<0)]
-    speed=float(np.clip(np.median(contact),250,1100)) if len(contact) else 600.
+    facing=float(np.median([s[6] for s in samples]))
+    contact=velocities[stance]
+    # A left-running athlete has the opposite ground-relative foot velocity.
+    # Use the head direction when reliable, and stance velocity otherwise.
+    direction=1. if facing>=0 else -1.
+    if abs(facing)<2 and len(contact):direction=-1. if np.median(contact)>0 else 1.
+    travel=-velocities*direction
+    speeds=travel[stance&(travel>0)]
+    speed=direction*(float(np.clip(np.median(speeds),250,1100)) if len(speeds) else 600.)
     return cut,speed
 
 
@@ -258,7 +272,7 @@ def restore_camera_frames(source,boxes,samples,first,last,fps):
             mask=np.where((best>32)&(other>32),mixed,best).astype(np.uint8)
             alpha=cv2.resize(mask,(512,512),interpolation=cv2.INTER_LINEAR)
             a,b=samples[before],samples[after]
-            geometry=[a[j]*(1-fraction)+b[j]*fraction for j in range(2,6)]
+            geometry=[a[j]*(1-fraction)+b[j]*fraction for j in range(2,len(a))]
             result[index]=(photo,alpha,*geometry)
     finally:cap.release()
     indices=sorted(result)
@@ -298,7 +312,8 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
                     p=np.array([[landmark.x*512,landmark.y*512] for landmark in result.pose_landmarks[0]])
                     hip=(p[23]+p[24])/2;shoulder=(p[11]+p[12])/2
                     alpha=np.uint8(np.clip(result.segmentation_masks[0].numpy_view().copy().squeeze(),0,1)*255)
-                    samples[index]=(photo,alpha,hip,np.linalg.norm(hip-shoulder),np.max(p[[27,28,29,30,31,32],1]),p[[29,30,31,32]])
+                    facing=p[0,0]-np.mean(p[[7,8],0])
+                    samples[index]=(photo,alpha,hip,np.linalg.norm(hip-shoulder),np.max(p[[27,28,29,30,31,32],1]),p[[29,30,31,32]],facing)
                 if index%5==0:progress(70*(index-start+1)/max(1,end-start))
     finally:cap.release()
     try:first,last=select_cycle(poses,fps,boxes,hint)

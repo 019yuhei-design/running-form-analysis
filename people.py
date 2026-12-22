@@ -23,6 +23,7 @@ def detect_people(image,max_people=8,thorough=False):
         for pose_index,pose in enumerate(result.pose_landmarks):
             visible=[p for p in pose if p.visibility>=.30]
             if len(visible)<6:continue
+            if sum(pose[j].visibility>=.30 for j in (11,12,23,24))<2:continue
             xy=np.array([[x0+p.x*w,y0+p.y*h] for p in visible])
             lo=xy.min(axis=0);hi=xy.max(axis=0);span=hi-lo; margin=np.maximum(span*.14,[7,10])
             lo=np.maximum(lo-margin,[0,0]);hi=np.minimum(hi+margin,[width,height])
@@ -35,9 +36,12 @@ def detect_people(image,max_people=8,thorough=False):
                 old=np.asarray(candidate['box']); a=np.maximum(box[:2],old[:2]); b=np.minimum(box[:2]+box[2:],old[:2]+old[2:]); intersection=np.prod(np.maximum(b-a,0))
                 old_body=np.mean(np.asarray(candidate['skeleton'])[[11,12,23,24],:2],axis=0)
                 iou=intersection/max(1,box[2]*box[3]+old[2]*old[3]-intersection)
+                containment=intersection/max(1,min(box[2]*box[3],old[2]*old[3]))
                 # Overlapping boxes can belong to distinct runners. Suppress
                 # only when the detected upper-body centres also agree.
-                if iou>.40 and np.linalg.norm(body-old_body)<max(10,min(box[3],old[3])*.20):
+                distance=np.linalg.norm(body-old_body)
+                if ((iou>.40 and distance<max(10,min(box[3],old[3])*.20)) or
+                    (containment>.78 and distance<max(12,min(box[3],old[3])*.34))):
                     duplicate=index;break
             if duplicate is not None and len(visible)<=candidates[duplicate]['visible']:
                 continue
@@ -54,7 +58,7 @@ def detect_people(image,max_people=8,thorough=False):
                 centre=1-min(1,abs((box[0]+box[2]/2)/width-.5)*2)
                 prominence=min(1,box[3]/max(1,height*.7))
                 score=.45*prominence+.20*centre+.20*visibility+.15*side
-                entry={'box':[round(float(v),1) for v in box],'skeleton':skeleton,'score':round(float(score),3),'visible':len(visible)}
+                entry={'box':[round(float(v),1) for v in box],'skeleton':skeleton,'score':round(float(score),3),'side':round(float(side),3),'visible':len(visible)}
                 if duplicate is None:candidates.append(entry)
                 else:candidates[duplicate]=entry
     with vision.PoseLandmarker.create_from_options(options) as detector:

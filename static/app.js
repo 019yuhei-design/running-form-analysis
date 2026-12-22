@@ -95,7 +95,7 @@
   function initialFrame(){
     if(!initialSeek)return;initialSeek=false;
     if(video.duration>.8){video.currentTime=video.duration*.45;return;}
-    detectPeople();
+    detectPeople(false,true);
   }
   let pendingInitialDetect=false;
   video.addEventListener('loadedmetadata',()=>{
@@ -105,7 +105,7 @@
     update();
   });
   video.addEventListener('loadeddata',()=>{if(initialSeek){pendingInitialDetect=true;initialFrame();if(video.duration<=.8)pendingInitialDetect=false;}});
-  video.addEventListener('seeked',()=>{draw();if(pendingInitialDetect){pendingInitialDetect=false;detectPeople();}});
+  video.addEventListener('seeked',()=>{draw();if(pendingInitialDetect){pendingInitialDetect=false;detectPeople(false,true);}});
   video.addEventListener('timeupdate',()=>{slider.value=video.currentTime;$('time').textContent=`${timeLabel(video.currentTime)} / ${timeLabel(video.duration)}`;draw();});
   video.addEventListener('play',()=>{$('play').textContent='Ⅱ';});
   video.addEventListener('pause',()=>{$('play').textContent='▶';});
@@ -113,7 +113,7 @@
   $('play').addEventListener('click',()=>video.paused?video.play().catch(()=>{}):video.pause());
   slider.addEventListener('input',()=>{video.pause();video.currentTime=Number(slider.value);});
 
-  async function detectPeople(thorough=false){
+  async function detectPeople(thorough=false,autoScene=false){
     if(!file||video.readyState<2||busy||detecting)return;
     video.pause();manual=false;detecting=true;const serial=++sequence;let at=video.currentTime;
     const keep=thorough?chosen().filter(person=>Math.abs(person.time-at)<.16):[];
@@ -143,6 +143,20 @@
           const time=video.duration*fraction;if(Math.abs(time-at)<.2)continue;
           $('videoHint').textContent='別の場面から選手を探しています…';await seekTo(time);
           at=video.currentTime;data=await recognize(false);if(data.people.length)break;
+        }
+      }
+      if(autoScene&&data.people.length&&video.duration>2&&Math.max(...data.people.map(person=>person.side??.5))<.50){
+        // A front/back view is often a poor reference for horizontal replay.
+        // Automatically examine one nearby scene before asking the user.
+        const best=data,bestTime=at;
+        const rank=scene=>Math.max(...scene.people.map(person=>(person.score||0)+.38*(person.side||0)),0);
+        const alternative=video.duration*(at/video.duration<.5?.65:.35);
+        if(Math.abs(alternative-at)>.25){
+          $('videoHint').textContent='横向きに映る場面を探しています…';await seekTo(alternative);
+          const next=await recognize(scope()==='multi');
+          if(serial!==sequence)return;
+          if(rank(next)>rank(best)+.04){data=next;at=video.currentTime;}
+          else{await seekTo(bestTime);data=best;at=bestTime;}
         }
       }
       if(serial!==sequence)return;
@@ -192,7 +206,7 @@
     sequence++;detecting=false;file=next;upload=null;manual=false;resetCandidates();initialSeek=true;pendingInitialDetect=false;
     $('resultPanel').hidden=true;$('resultVideo').removeAttribute('src');$('progressBox').hidden=true;
     if(objectUrl)URL.revokeObjectURL(objectUrl);
-    objectUrl=URL.createObjectURL(file);video.src=objectUrl;video.hidden=false;canvas.hidden=true;$('empty').hidden=true;
+    objectUrl=URL.createObjectURL(file);video.preload='auto';video.src=objectUrl;video.hidden=false;canvas.hidden=true;$('empty').hidden=true;
     message('動画を読み込んでいます…');update();
   });
   async function sendVideo(){

@@ -5,6 +5,7 @@ import math
 import os
 import secrets
 import shutil
+import subprocess
 import tempfile
 import time
 
@@ -92,6 +93,32 @@ def detect():
         detect_lock.release()
 
 
+def video_metadata(source):
+    cap=cv2.VideoCapture(str(source))
+    count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    fps=cap.get(cv2.CAP_PROP_FPS)
+    width=int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    ok,_=cap.read()
+    cap.release()
+    return count,fps,width,height,ok
+
+
+def valid_metadata(metadata):
+    count,fps,width,height,ok=metadata
+    return ok and count>=2 and math.isfinite(fps) and 1<=fps<=240 and width>0 and height>0
+
+
+def normalize_video(source):
+    destination=source.parent/'normalized.mp4'
+    command=['ffmpeg','-nostdin','-y','-loglevel','error','-i',str(source),
+        '-map','0:v:0','-map','0:a:0?','-t','121',
+        '-vf',"fps=30,scale='min(1280,iw)':-2",'-c:v','libx264','-preset','ultrafast',
+        '-threads','1','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(destination)]
+    subprocess.run(command,check=True,timeout=120,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    return destination
+
+
 @app.post('/api/upload')
 def upload():
     cleanup()
@@ -106,16 +133,18 @@ def upload():
     folder.mkdir()
     source=folder/('source'+Path(file.filename).suffix.lower())
     file.save(source)
-    cap=cv2.VideoCapture(str(source))
-    count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    fps=cap.get(cv2.CAP_PROP_FPS)
-    width=int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height=int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    ok,_=cap.read()
-    cap.release()
-    if not ok or count<2 or not math.isfinite(fps) or fps<=0 or width<1 or height<1:
+    metadata=video_metadata(source)
+    if not valid_metadata(metadata):
+        try:
+            source=normalize_video(source)
+            metadata=video_metadata(source)
+        except (OSError,subprocess.SubprocessError):
+            shutil.rmtree(folder,ignore_errors=True)
+            return jsonify(error='動画を変換できませんでした。MP4形式でお試しください。'),400
+    if not valid_metadata(metadata):
         shutil.rmtree(folder,ignore_errors=True)
         return jsonify(error='動画を読み込めませんでした。'),400
+    count,fps,width,height,_=metadata
     if count/fps>120:
         shutil.rmtree(folder,ignore_errors=True)
         return jsonify(error='2分以内の映像に切り出してからお試しください。'),400

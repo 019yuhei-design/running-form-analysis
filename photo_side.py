@@ -49,9 +49,60 @@ def reference_image(source, index, box, boxes=None):
 
 def repair_background(source,index,original,mask,boxes):
     """Fill masked runner pixels with aligned neighboring video frames."""
+    height,width=original.shape[:2]
+    mask=mask.copy()
+    # Background must contain no runners, even when the user selected only
+    # one of them. Detect the other people in the reference image once.
+    try:
+        from people import detect_people
+        for person in detect_people(original,thorough=False):
+            x,y,w,h=person['box'];margin=max(10,round(w*.12))
+            cv2.rectangle(mask,(max(0,round(x-margin)),max(0,round(y-margin))),
+                (min(width-1,round(x+w+margin)),min(height-1,round(y+h+margin))),255,-1)
+    except Exception:
+        pass
+    # A dark pillar or a black camera margin can occupy an entire column.
+    # Remove it rather than copying it into every repeated background tile.
+    gray=cv2.cvtColor(original,cv2.COLOR_BGR2GRAY)
+    threshold=max(38,min(75,float(np.median(gray))*.48))
+    dark=(gray<threshold).mean(axis=0)>.55
+    if dark.any():
+        dark=cv2.dilate(dark.astype(np.uint8)[None,:],np.ones((1,max(5,width//80)),np.uint8))[0]>0
+        mask[:,dark]=255
+    obstructed=float(np.mean(dark))>.06
+
+    # Lane markings often appear diagonal in a handheld recording. Apply a
+    # vertical shear before joining strips, keeping the athlete's foot-level
+    # reference fixed at the centre of the selected region.
+    hsv=cv2.cvtColor(original,cv2.COLOR_BGR2HSV)
+    white=((hsv[:,:,1]<95)&(hsv[:,:,2]>160)&(mask==0)).astype(np.uint8)*255
+    # Prefer actual lane paint in the lower half, rather than the horizontal
+    # horizon, fence, or grandstand edges in the upper half.
+    white[:round(height*.43)]=0
+    lines=cv2.HoughLinesP(cv2.Canny(white,50,150),1,np.pi/180,max(20,width//20),
+        minLineLength=max(35,width//8),maxLineGap=max(8,width//35))
+    slopes=[];weights=[]
+    if lines is not None:
+        for x1,y1,x2,y2 in np.asarray(lines).reshape(-1,4):
+            dx=x2-x1;dy=y2-y1
+            if abs(dx)<width*.12 or abs(dy)>abs(dx)*.65:continue
+            slopes.append(dy/dx);weights.append(abs(dx))
+    if slopes:
+        order=np.argsort(slopes);values=np.asarray(slopes)[order];cumulative=np.cumsum(np.asarray(weights)[order])
+        slope=float(values[np.searchsorted(cumulative,cumulative[-1]/2)])
+        if .025<abs(slope)<.60:
+            anchor=width/2 if boxes is None else boxes[index][0]+boxes[index][2]/2
+            transform=np.float32([[1,0,0],[-slope,1,slope*anchor]])
+            original=cv2.warpAffine(original,transform,(width,height),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+            mask=cv2.warpAffine(mask,transform,(width,height),flags=cv2.INTER_NEAREST,borderMode=cv2.BORDER_REPLICATE)
     # A track is predominantly horizontal. Joining the original, unobstructed
     # bands on either side preserves real track texture without a person-shaped
     # inpainting artifact, which becomes very conspicuous during camera motion.
+    # A heavily obstructed source is not safe to stitch from isolated
+    # patches: partially visible runners could remain. Use the original
+    # colours and horizontal lane geometry instead of those fragments.
+    if obstructed:
+        return track_fallback(original,mask)
     occupied=np.any(mask>0,axis=0)
     columns=np.flatnonzero(occupied)
     if len(columns):
@@ -73,7 +124,7 @@ def repair_background(source,index,original,mask,boxes):
         # usable background than the two outer edges alone.
         boundaries=np.flatnonzero(np.diff(np.r_[False,~occupied,False]))
         strips=[original[:,a+4:b-4] for a,b in zip(boundaries[::2],boundaries[1::2]) if b-a>=24]
-        if strips and sum(strip.shape[1] for strip in strips)>=width*.15:
+        if strips and sum(strip.shape[1] for strip in strips)>=width*.10:
             joined=strips[0]
             for strip in strips[1:]:
                 overlap=min(32,joined.shape[1]//4,strip.shape[1]//4)
@@ -84,6 +135,11 @@ def repair_background(source,index,original,mask,boxes):
                 else:
                     joined=np.concatenate([joined,strip],axis=1)
             return cv2.resize(joined,(width,original.shape[0]),interpolation=cv2.INTER_CUBIC)
+    # If every column contains an obstacle, use the clean track colour and
+    # texture to reconstruct a simple horizontal backdrop. This avoids a
+    # black pillar or another athlete repeatedly passing through the scene.
+    if np.mean(occupied)>.82:
+        return track_fallback(original,mask)
     remaining=mask.copy()
     background=original.copy()
     if boxes is not None:
@@ -127,6 +183,43 @@ def repair_background(source,index,original,mask,boxes):
     if remaining.any():
         background=cv2.inpaint(background,remaining,7,cv2.INPAINT_TELEA)
     return background
+
+
+def track_fallback(frame,mask):
+    """Build a modest, horizontal track from the source surface colours."""
+    h,w=frame.shape[:2]
+    source=frame[round(h*.43):]
+    valid=(mask[round(h*.43):]==0)
+    hsv=cv2.cvtColor(source,cv2.COLOR_BGR2HSV)
+    valid&=(hsv[:,:,1]>40)&(hsv[:,:,2]>60)
+    if valid.any():
+        hues=hsv[:,:,0][valid];counts=np.bincount(hues,minlength=180)
+        peak=int(np.argmax(counts));distance=np.minimum(abs(hsv[:,:,0].astype(int)-peak),180-abs(hsv[:,:,0].astype(int)-peak))
+        surface=source[valid&(distance<12)]
+        color=np.median(surface,axis=0) if len(surface) else np.array([90,115,170])
+    else:color=np.array([90,115,170])
+    rng=np.random.default_rng(17)
+    # A robust row profile preserves the source's field, track and lighting
+    # while discarding isolated people and objects. Add restrained texture so
+    # the background can scroll like an actual tracking camera.
+    profile=np.full((h,3),np.nan)
+    for y in range(h):
+        clean=frame[y][mask[y]==0]
+        if len(clean)>=8:profile[y]=np.median(clean,axis=0)
+    known=np.flatnonzero(np.isfinite(profile[:,0]))
+    if len(known):
+        for channel in range(3):profile[:,channel]=np.interp(np.arange(h),known,profile[known,channel])
+    else:profile[:round(h*.27)]=[85,115,80];profile[round(h*.27):]=color
+    image=np.broadcast_to(profile[:,None,:],(h,w,3)).copy()
+    coarse=cv2.resize(rng.normal(0,3,(max(2,h//12),max(2,w//24))).astype(np.float32),(w,h),interpolation=cv2.INTER_LINEAR)
+    texture=coarse[:,:,None]+rng.normal(0,1.4,(h,w,1))
+    image=np.clip(image+texture,0,255).astype(np.uint8)
+    # Suppress duplicate or slanted paint fragments, then draw clean lane
+    # lines spanning the entire frame. Track colour remains from the source.
+    start=round(h*.48)
+    image[start:]=np.clip(color+texture[start:],0,255).astype(np.uint8)
+    for y in np.linspace(h*.52,h*.96,5):cv2.line(image,(0,round(y)),(w-1,round(y)),(224,224,224),max(1,round(h/240)),cv2.LINE_AA)
+    return image
 
 
 def smooth_motion(view,available,fps,target_fps=60):
