@@ -208,15 +208,31 @@ def run_job(key,item,anchors,mode,reference,quality):
         update_job(key,stage='動画を生成中',progress=35)
         destination=item['folder']/(key+'.mp4')
         progress=lambda value:update_job(key,progress=min(99,round(35+value*.64)))
-        if mode=='broadcast':
+        output_mode=mode
+        if mode=='natural':
+            try:
+                if len(paths)==1:
+                    from natural_side import generate_natural
+                    generate_natural(item['source'],destination,paths[0],progress,reference,quality)
+                else:
+                    from group_natural import generate_group_natural
+                    generate_group_natural(item['source'],destination,paths,progress,reference,quality)
+            except RuntimeError:
+                app.logger.info('Side-view generation unavailable; using original footage tracking',exc_info=True)
+                update_job(key,stage='別の角度の映像に対応するため実写追尾に切替中')
+                output_mode='broadcast'
+                if window!=(0,item['count']):
+                    paths=[]
+                    for runner in anchors:
+                        found=track_athlete(item['source'],runner,item['count'],fast=quality=='fast')
+                        if len(found)<max(2,item['count']*.18) and quality=='fast':
+                            found=track_athlete(item['source'],runner,item['count'],fast=False)
+                        if len(found)<max(2,item['count']*.18):
+                            raise ValueError('選手を十分に追跡できませんでした。別の場面で選び直してください。')
+                        paths.append(interpolate(found,item['count']))
+        if output_mode=='broadcast':
             export_broadcast(item['source'],destination,paths,progress,quality)
-        elif len(paths)==1:
-            from natural_side import generate_natural
-            generate_natural(item['source'],destination,paths[0],progress,reference,quality)
-        else:
-            from group_natural import generate_group_natural
-            generate_group_natural(item['source'],destination,paths,progress,reference,quality)
-        update_job(key,state='done',stage='完成',progress=100,result=destination)
+        update_job(key,state='done',stage='完成',progress=100,result=destination,output_mode=output_mode)
     except Exception as error:
         app.logger.exception('RunView generation failed')
         update_job(key,state='error',stage='処理に失敗しました',error=str(error)[:350])
@@ -273,7 +289,7 @@ def job_status(key):
         job=jobs.get(key)
         if job is None:
             abort(404)
-        data={field:job[field] for field in ('state','progress','stage','error') if field in job}
+        data={field:job[field] for field in ('state','progress','stage','error','output_mode') if field in job}
     if data['state']=='done':
         data['video']='/api/result/'+key
     return jsonify(data)
