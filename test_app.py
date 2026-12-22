@@ -262,6 +262,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(partial["left_to_right"]["count"],1)
         self.assertEqual(partial["left_to_right"]["start"],0)
         self.assertEqual(partial["left_to_right"]["end"],.25)
+        projected=confirmed_contact_distances(feet[:7],positions[:7],20,projections=[.92]*7)
+        self.assertAlmostEqual(projected["left_to_right"]["value"],1.63,places=2)
+        self.assertEqual(confirmed_contact_distances(feet[:7],positions[:7],20,projections=[.65]*7),{})
+        self.assertEqual(confirmed_contact_distances(feet[:7],positions[:7],20,projections=[None]*7),{})
+        self.assertEqual(confirmed_contact_distances(feet[:7],positions[:7],20,projections=[.95,.95,.60,.95,.95,.95,.95]),{})
         self.assertEqual(confirmed_contact_distances(feet[:6],positions[:6],20),{})
         missed=feet[:5]+[None]*5+feet[10:17]
         after_gap=confirmed_contact_distances(missed,positions[:17],20)
