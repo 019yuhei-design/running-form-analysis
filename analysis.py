@@ -298,7 +298,7 @@ class Run:
             method = "接地中の脚の動き"
         # Prefer sufficiently clear side-on frames; do not pick values merely for being larger.
         projections=self.view_projections
-        clear=[p[4]<(.68 if projections else .48) and p[2]>=30 and (
+        clear=[p[4]<(.68 if projections else .48) and p[2]>=18 and (
             not projections or (projections[i] is not None and projections[i]>=.87))
             for i,p in enumerate(self.positions)]
         clear_feet=[f if ok else None for f,ok in zip(self.foot_samples,clear)]
@@ -343,6 +343,11 @@ class Run:
             # built from oblique views or approximate ankle transitions.
             directional={} if contacts else dict(side_reference)
             direction_method={key:"真横に近い区間の着地候補の概算" for key in directional}
+            if not directional and not contacts and condition!="other":
+                world_reference=approximate_directional_steps(self.world_foot_samples,hz,min_intervals=3)
+                if len(world_reference)==2 and not directional_disagreement(world_reference):
+                    directional=world_reference
+                    direction_method={key:"3D骨格の接地間隔・速度からの参考推定" for key in directional}
             stride=None
         else:
             contacts={key:measurement for key,measurement in contacts.items()
@@ -1339,7 +1344,7 @@ def track_frame(runs,poses,frame,t,group):
         runs.append(run)
 
 
-def analyze_video(path, outpath, point, start, condition, deadline, fast=True, end=None, high_res=False):
+def analyze_video(path, outpath, point, start, condition, deadline, fast=True, end=None, high_res=False, region=None):
     cap = cv2.VideoCapture(path)
     out = None
     group = point is None
@@ -1349,6 +1354,14 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
         w,h = [int(cap.get(i)) for i in (3,4)]
         if not 1<=fps<=240 or min(w,h)<16 or w*h>9000000:
             raise ValueError("動画を読み込めません。MP4で再試行してください。")
+        crop=None
+        if region is not None:
+            x,y=region
+            cw,ch=int(w*.6),int(h*.6)
+            left=max(0,min(w-cw,int(x*w-cw/2)))
+            top=max(0,min(h-ch,int(y*h-ch/2)))
+            crop=(left,top,left+cw,top+ch)
+            w,h=cw,ch
         total_frames=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         start_frame=math.ceil(start*fps-1e-6)
         end_frame=min(total_frames,math.ceil(end*fps-1e-6)) if end is not None else total_frames
@@ -1388,8 +1401,11 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                 ok,img = cap.retrieve()
                 if not ok:
                     raise RuntimeError()
+                if crop:
+                    x0,y0,x1,y1=crop
+                    img=img[y0:y1,x0:x1]
                 frame = cv2.resize(img,shape)
-                small = cv2.resize(frame,size(720 if short_clip or not fast or high_res else 480))
+                small = cv2.resize(img,size(1280)) if high_res or not fast else cv2.resize(frame,size(720 if short_clip else 480))
                 rgb = mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(small,cv2.COLOR_BGR2RGB))
                 detected = detector.detect_for_video(rgb,round((i-1)*1000/fps))
                 poses = detected.pose_landmarks
@@ -1497,6 +1513,9 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
             ok,img = cap.retrieve()
             if not ok:
                 raise RuntimeError()
+            if crop:
+                x0,y0,x1,y1=crop
+                img=img[y0:y1,x0:x1]
             frame = cv2.resize(img,shape)
             for number,(joints,color) in enumerate(tracks,1):
                 idx=k//step
