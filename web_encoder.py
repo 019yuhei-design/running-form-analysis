@@ -8,16 +8,20 @@ import tempfile
 import cv2
 
 
+def output_size(quality):
+    return (640,360) if quality=='fast' else (768,432)
+
+
 @contextmanager
 def video_encoder(destination,source,fps,quality='fast'):
     ffmpeg=shutil.which('ffmpeg')
     if not ffmpeg:
         raise RuntimeError('MP4変換用のFFmpegが見つかりません。')
-    size=(640,360) if quality=='fast' else (960,540)
+    size=output_size(quality)
     width,height=size
     command=[ffmpeg,'-y','-loglevel','error','-f','rawvideo','-pixel_format','bgr24',
         '-video_size',f'{width}x{height}','-framerate',str(fps),'-i','pipe:0','-i',str(source),
-        '-map','0:v:0','-map','1:a:0?','-c:v','libx264','-preset','ultrafast' if quality=='fast' else 'veryfast',
+        '-map','0:v:0','-map','1:a:0?','-c:v','libx264','-preset','ultrafast' if quality=='fast' else 'superfast',
         '-crf','22','-threads','1','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(destination)]
     with tempfile.TemporaryFile() as errors:
         process=subprocess.Popen(command,stdin=subprocess.PIPE,stderr=errors)

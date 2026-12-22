@@ -117,6 +117,7 @@
     if(!file||video.readyState<2||busy||detecting)return;
     video.pause();manual=false;detecting=true;const serial=++sequence;let at=video.currentTime;
     const keep=thorough?chosen().filter(person=>Math.abs(person.time-at)<.16):[];
+    const selectAll=scope()==='multi'&&selected.size===candidates.length;
     resetCandidates();$('videoHint').textContent='この場面に映る選手を探しています…';message('選手を自動検出中…');update();
     try{
       async function recognize(expanded){
@@ -133,7 +134,7 @@
         let timer;const done=()=>{clearTimeout(timer);video.removeEventListener('seeked',done);resolve();};
         video.addEventListener('seeked',done,{once:true});timer=setTimeout(()=>{video.removeEventListener('seeked',done);reject(new Error('動画の場面を読み込めませんでした。'));},4000);video.currentTime=time;
       });}
-      let data=await recognize(thorough===true);
+      let data=await recognize(thorough===true||scope()==='multi');
       if(!data.people.length&&!thorough&&video.duration>1){
         // Only scan neighbouring scenes when the chosen frame contains no
         // person, avoiding extra work for the usual case.
@@ -153,7 +154,7 @@
         candidates.forEach((person,index)=>{const a=old.box,b=person.box;const overlap=Math.max(0,Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]));const iou=overlap/Math.max(1,a[2]*a[3]+b[2]*b[3]-overlap);if(iou>score){score=iou;best=index;}});
         if(best>=0)selected.add(best);
       }
-      if(!selected.size)autoSelect();
+      if(!selected.size||selectAll)autoSelect();
       $('videoHint').textContent=candidates.length?`${candidates.length}人を認識しました。番号から選択を変更できます。`:'選手が見つかりません。手動で囲むか別の場面を選んでください。';
       message(candidates.length?`AIが${selected.size}人を自動選択しました。そのまま生成できます。`:'選手を認識できませんでした。');
     }catch(error){if(serial===sequence){message(error.message,true);$('videoHint').textContent='別の場面で再検出するか、手動で囲んでください。';}}
@@ -183,7 +184,7 @@
   canvas.addEventListener('pointercancel',()=>{drawing=null;draw();});
   $('all').addEventListener('click',()=>{document.querySelector('input[name="scope"][value="multi"]').checked=true;selected=new Set(candidates.map((_,i)=>i));update();});
   $('clear').addEventListener('click',()=>{selected.clear();update();});
-  document.querySelectorAll('input[name="scope"]').forEach(node=>node.addEventListener('change',()=>{autoSelect();if(selected.size)message(`AIが${selected.size}人を自動選択しました。`);update();}));
+  document.querySelectorAll('input[name="scope"]').forEach(node=>node.addEventListener('change',()=>{autoSelect();if(selected.size)message(`AIが${selected.size}人を自動選択しました。`);update();if(scope()==='multi'&&file&&candidates.length<8&&!detecting&&!busy)detectPeople(true);}));
 
   $('file').addEventListener('change',event=>{
     const next=event.target.files[0];if(!next)return;

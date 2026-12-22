@@ -163,15 +163,15 @@ def run_job(key,item,anchors,mode,reference,quality):
         update_job(key,state='processing',stage='選手を追跡中')
         paths=[]
         window=None
-        if mode=='natural' and quality=='fast':
-            radius=round(item['fps']*2)
+        if mode=='natural':
+            radius=round(item['fps']*(2 if quality=='fast' else 2.5))
             window=(max(0,reference-radius),min(item['count'],reference+radius+1))
         expected=(window[1]-window[0]) if window else item['count']
         for i,runner in enumerate(anchors):
             update_job(key,stage=f'選手の追跡中 ({i+1}/{len(anchors)})')
             found=track_athlete(item['source'],runner,item['count'],
-                lambda fraction,i=i:update_job(key,progress=round((i+fraction)/len(anchors)*35)),window,quality=='fast')
-            if len(found)<max(2,expected*.18) and quality=='fast':
+                lambda fraction,i=i:update_job(key,progress=round((i+fraction)/len(anchors)*35)),window,mode=='natural' or quality=='fast')
+            if len(found)<max(2,expected*.18) and (mode=='natural' or quality=='fast'):
                 found=track_athlete(item['source'],runner,item['count'],lambda _:None,window,False)
             if len(found)<max(2,expected*.18):
                 raise ValueError(f'選手 {i+1} を十分に追跡できませんでした。別の時点でも囲んで再試行してください。')

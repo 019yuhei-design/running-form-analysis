@@ -13,7 +13,7 @@ from mediapipe.tasks.python import BaseOptions, vision
 
 from side_view import MODEL, SIZE, estimate, prepare, region
 from photo_side import reference_image
-from web_encoder import video_encoder
+from web_encoder import video_encoder, output_size
 
 
 def select_cycle(poses, fps, boxes, hint=None):
@@ -153,7 +153,7 @@ def prepare_cycle(source,boxes,first,last,fps,compact=False,sample_rate=18,cache
     # Keep the last real image and interpolate the transition to the first.
     # Replacing the endpoint used to introduce a sudden broken stride.
     cut.append(cut[0].copy())
-    flow=cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST if sample_rate<=15 else cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    flow=cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
     gray=[cv2.cvtColor(np.uint8(np.clip(c[:,:,:3].astype(np.float32)+(255-c[:,:,3:4].astype(np.float32))*.25,0,255)),cv2.COLOR_BGR2GRAY) for c in cut]
     flows=[(flow.calc(gray[i],gray[i+1],None),flow.calc(gray[i+1],gray[i],None)) for i in range(len(cut)-1)]
     return cut,flows,speed
@@ -191,14 +191,20 @@ def find_cycle(source,boxes,progress,hint=None,quality='fast'):
 
 
 def build_cycle(source,boxes,progress,hint,quality):
-    """Find and extract a gait cycle in one inference pass in lightweight mode."""
-    if quality!='fast' or hint is None:
+    """Find and extract a gait cycle in one inference pass."""
+    if hint is None:
         first,last,fps,count=find_cycle(source,boxes,progress,hint,quality)
         cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60)
         return first,last,fps,count,cycle,speed
     cap=cv2.VideoCapture(str(source));fps=cap.get(cv2.CAP_PROP_FPS) or 30;count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    start=max(0,hint-round(1.8*fps));end=min(count,hint+round(1.8*fps)+1)
-    stride=max(1,round(fps/15));poses=[None]*count;samples={}
+    radius=1.8 if quality=='fast' else 2.3
+    start=max(0,hint-round(radius*fps));end=min(count,hint+round(radius*fps)+1)
+    # 60fps output uses interpolation; pose estimation need not run 60 times
+    # per second. Reusing masks avoids a second expensive inference pass.
+    sample_rate=min(fps,15 if quality=='fast' else 20)
+    sample_count=max(2,round((end-start)*sample_rate/fps))
+    indices=set(np.round(np.linspace(start,end-1,sample_count)).astype(int))
+    poses=[None]*count;samples={}
     cap.set(cv2.CAP_PROP_POS_FRAMES,start)
     options=vision.PoseLandmarkerOptions(base_options=BaseOptions(model_asset_path=str(MODEL)),
         running_mode=vision.RunningMode.VIDEO,output_segmentation_masks=True,
@@ -208,7 +214,7 @@ def build_cycle(source,boxes,progress,hint,quality):
             for index in range(start,end):
                 ok,frame=cap.read()
                 if not ok:break
-                if (index-start)%stride and index!=end-1:continue
+                if index not in indices:continue
                 photo=region(frame,boxes[index]) if boxes is not None else cv2.resize(frame,(512,512))
                 result=detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(photo,cv2.COLOR_BGR2RGB)),round(index*1000/fps))
                 if result.pose_world_landmarks and result.pose_landmarks and result.segmentation_masks:
@@ -223,7 +229,7 @@ def build_cycle(source,boxes,progress,hint,quality):
     try:first,last=select_cycle(poses,fps,boxes,hint)
     except (ValueError,RuntimeError) as exc:raise RuntimeError('横から映っている場面で選手を選び直してください。') from exc
     cached=[samples[i] for i in sorted(samples) if first<=i<=last]
-    cycle,speed=render_cycle(source,boxes,first,last,fps,30,cached)
+    cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60,cached)
     return first,last,fps,count,cycle,speed
 
 
@@ -272,17 +278,17 @@ def generate_natural(source,destination,boxes=None,progress=lambda _:None,hint=N
     output_fps=30 if quality=='fast' else 60
     foot=max(original_points[j,1] for j in (27,28,29,30,31,32))
     tile=seamless_track(background,foot)
-    output_size=(640,360) if quality=='fast' else SIZE
-    ratio=output_size[0]/SIZE[0]
-    scroller=track_scroller(tile,output_size)
+    size=output_size(quality)
+    ratio=size[0]/SIZE[0]
+    scroller=track_scroller(tile,size)
     n=round(count*output_fps/fps)
-    shadow=np.zeros((output_size[1],output_size[0]),np.uint8)
+    shadow=np.zeros((size[1],size[0]),np.uint8)
     cv2.ellipse(shadow,(round(480*ratio),round(444*ratio)),(round(58*ratio),max(2,round(5*ratio))),0,0,360,48,-1,cv2.LINE_AA)
     shadow=(1-cv2.GaussianBlur(shadow,(0,0),max(1,4*ratio))[:,:,None]/255).astype(np.float32)
-    cut_width=round(512*ratio);left=(output_size[0]-cut_width)//2
+    cut_width=round(512*ratio);left=(size[0]-cut_width)//2
     with video_encoder(destination,source,output_fps,quality) as write:
         for i in range(n):
-            rgba=cv2.resize(cycle[i%len(cycle)],(cut_width,output_size[1]),interpolation=cv2.INTER_LINEAR).astype(np.float32)
+            rgba=cv2.resize(cycle[i%len(cycle)],(cut_width,size[1]),interpolation=cv2.INTER_LINEAR).astype(np.float32)
             color,alpha=rgba[:,:,:3],np.clip(rgba[:,:,3:4]/255,0,1)
             frame=scroller(speed*i/output_fps)
             frame[:]=(frame*shadow).astype(np.uint8)

@@ -13,7 +13,7 @@ from natural_side import build_cycle, seamless_track, track_scroller
 from photo_side import repair_background
 from race_view import MAX_RUNNERS, union_boxes
 from side_view import SIZE
-from web_encoder import video_encoder
+from web_encoder import video_encoder, output_size
 
 
 def group_positions(paths,reference):
@@ -40,11 +40,13 @@ def place_runner(frame,rgba,x,ground,scale):
     # Render the cutout directly into the final camera coordinates.
     source_scale=rgba.shape[1]/512
     render_scale=scale/source_scale
-    matrix=np.float32([[render_scale,0,x-256*scale],[0,render_scale,ground-440*scale]])
+    ratio=frame.shape[1]/SIZE[0]
+    matrix=np.float32([[render_scale,0,x-256*scale],[0,render_scale,ground-440*scale]])*ratio
+    render_scale*=ratio
     sx,sy,sw,sh=cv2.boundingRect((rgba[:,:,3]>3).astype(np.uint8))
     if not sw or not sh:return
     left=max(0,int(sx*render_scale+matrix[0,2])-2); top=max(0,int(sy*render_scale+matrix[1,2])-2)
-    right=min(SIZE[0],int((sx+sw)*render_scale+matrix[0,2])+3); bottom=min(SIZE[1],int((sy+sh)*render_scale+matrix[1,2])+3)
+    right=min(frame.shape[1],int((sx+sw)*render_scale+matrix[0,2])+3); bottom=min(frame.shape[0],int((sy+sh)*render_scale+matrix[1,2])+3)
     if right<=left or bottom<=top:return
     matrix[:,2]-=[left,top]
     warped=cv2.warpAffine(rgba,matrix,(right-left,bottom-top),flags=cv2.INTER_LINEAR)
@@ -90,7 +92,7 @@ def _generate_group(source,destination,paths,progress,hint,cache,quality):
     background=repair_background(source,reference,original,mask,union_boxes(paths))
     foot=float(np.median([path[reference,1]+path[reference,3] for path in paths]))
     tile=seamless_track(background,foot)
-    scroller=track_scroller(tile)
+    scroller=track_scroller(tile,output_size(quality))
     xout,ground,scale=group_positions(paths,reference)
     depth_order=np.argsort(ground)
     speed=float(np.median([c[3] for c in cycles]))*float(np.median(scale))

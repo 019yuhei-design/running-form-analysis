@@ -28,13 +28,20 @@ def detect_people(image,max_people=8,thorough=False):
             lo=np.maximum(lo-margin,[0,0]);hi=np.minimum(hi+margin,[width,height])
             if hi[1]-lo[1]<18 or hi[0]-lo[0]<8:continue
             box=np.r_[lo,hi-lo]
-            duplicate=False
-            for candidate in candidates:
+            duplicate=None
+            skeleton=[[round(float(x0+p.x*w),1),round(float(y0+p.y*h),1),round(float(p.visibility),2)] for p in pose]
+            body=np.mean(np.asarray(skeleton)[[11,12,23,24],:2],axis=0)
+            for index,candidate in enumerate(candidates):
                 old=np.asarray(candidate['box']); a=np.maximum(box[:2],old[:2]); b=np.minimum(box[:2]+box[2:],old[:2]+old[2:]); intersection=np.prod(np.maximum(b-a,0))
-                if intersection/max(1,box[2]*box[3]+old[2]*old[3]-intersection)>.45:
-                    duplicate=True;break
-            if not duplicate:
-                skeleton=[[round(float(x0+p.x*w),1),round(float(y0+p.y*h),1),round(float(p.visibility),2)] for p in pose]
+                old_body=np.mean(np.asarray(candidate['skeleton'])[[11,12,23,24],:2],axis=0)
+                iou=intersection/max(1,box[2]*box[3]+old[2]*old[3]-intersection)
+                # Overlapping boxes can belong to distinct runners. Suppress
+                # only when the detected upper-body centres also agree.
+                if iou>.40 and np.linalg.norm(body-old_body)<max(10,min(box[3],old[3])*.20):
+                    duplicate=index;break
+            if duplicate is not None and len(visible)<=candidates[duplicate]['visible']:
+                continue
+            if duplicate is None or len(visible)>candidates[duplicate]['visible']:
                 # Prefer a clearly visible runner near the centre, with a
                 # sideways torso and visible legs. This is a recommendation,
                 # so the user can still tap another detected person.
@@ -47,7 +54,9 @@ def detect_people(image,max_people=8,thorough=False):
                 centre=1-min(1,abs((box[0]+box[2]/2)/width-.5)*2)
                 prominence=min(1,box[3]/max(1,height*.7))
                 score=.45*prominence+.20*centre+.20*visibility+.15*side
-                candidates.append({'box':[round(float(v),1) for v in box],'skeleton':skeleton,'score':round(float(score),3)})
+                entry={'box':[round(float(v),1) for v in box],'skeleton':skeleton,'score':round(float(score),3),'visible':len(visible)}
+                if duplicate is None:candidates.append(entry)
+                else:candidates[duplicate]=entry
     with vision.PoseLandmarker.create_from_options(options) as detector:
         scan(detector,0,0,width,height)
         if (thorough or not candidates) and len(candidates)<max_people:
@@ -59,5 +68,16 @@ def detect_people(image,max_people=8,thorough=False):
                     scan(detector,x0,y0,x1,y1)
                     if len(candidates)>=max_people:break
                 if len(candidates)>=max_people:break
+        if thorough and len(candidates)<max_people:
+            # A second set of narrower overlapping crops catches small or
+            # partly obscured runners at the boundaries of the first grid.
+            for x0,x1 in [(0,round(width*.42)),(round(width*.29),round(width*.71)),(round(width*.58),width)]:
+                for y0,y1 in [(0,round(height*.58)),(round(height*.42),height)]:
+                    scan(detector,x0,y0,x1,y1)
+                    if len(candidates)>=max_people:break
+                if len(candidates)>=max_people:break
+    candidates.sort(key=lambda item:item['score'],reverse=True)
+    candidates=candidates[:max_people]
     candidates.sort(key=lambda item:item['box'][0]+item['box'][2]/2)
+    for item in candidates:item.pop('visible',None)
     return candidates[:max_people]
