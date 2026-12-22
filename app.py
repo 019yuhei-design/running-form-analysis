@@ -145,9 +145,6 @@ def upload():
         shutil.rmtree(folder,ignore_errors=True)
         return jsonify(error='動画を読み込めませんでした。'),400
     count,fps,width,height,_=metadata
-    if count/fps>120:
-        shutil.rmtree(folder,ignore_errors=True)
-        return jsonify(error='2分以内の映像に切り出してからお試しください。'),400
     item={'source':source,'folder':folder,'count':count,'fps':fps,'width':width,'height':height,'active':False,'touched':time.time()}
     with lock:
         uploads[token]=item
@@ -187,8 +184,30 @@ def update_job(key,**fields):
             jobs[key].update(fields)
 
 
-def run_job(key,item,anchors,mode,reference,quality):
+def trim_video(source,destination,start,end,fps):
+    duration=(end-start)/fps
+    command=['ffmpeg','-nostdin','-y','-loglevel','error','-ss',str(start/fps),'-i',str(source),
+        '-t',str(duration),'-map','0:v:0','-map','0:a:0?','-vf',f'fps={fps},scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        '-c:v','libx264','-preset','ultrafast','-threads','1','-pix_fmt','yuv420p','-c:a','aac',str(destination)]
+    subprocess.run(command,check=True,timeout=150,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    metadata=video_metadata(destination)
+    if not valid_metadata(metadata):raise ValueError('トリミングした動画を読み込めませんでした。')
+    return metadata
+
+
+def run_job(key,item,anchors,mode,reference,quality,trim):
+    original=item
+    trimmed=None
     try:
+        start,end=trim
+        if trim!=(0,item['count']):
+            update_job(key,state='processing',stage='指定した範囲を切り出し中')
+            trimmed=item['folder']/(key+'-trim.mp4')
+            count,fps,width,height,_=trim_video(item['source'],trimmed,start,end,item['fps'])
+            sx=width/item['width']; sy=height/item['height']
+            anchors=[{min(count-1,round((frame-start)*fps/item['fps'])):tuple(value*(sx if i%2==0 else sy) for i,value in enumerate(box)) for frame,box in runner.items()} for runner in anchors]
+            reference=min(count-1,round((reference-start)*fps/item['fps']))
+            item={**item,'source':trimmed,'count':count,'fps':fps,'width':width,'height':height}
         update_job(key,state='processing',stage='選手を追跡中')
         paths=[]
         window=None
@@ -237,9 +256,10 @@ def run_job(key,item,anchors,mode,reference,quality):
         app.logger.exception('RunView generation failed')
         update_job(key,state='error',stage='処理に失敗しました',error=str(error)[:350])
     finally:
+        if trimmed is not None:trimmed.unlink(missing_ok=True)
         with lock:
-            item['active']=False
-            item['touched']=time.time()
+            original['active']=False
+            original['touched']=time.time()
 
 
 @app.post('/api/generate')
@@ -261,9 +281,18 @@ def generate():
         if quality not in ('fast','smooth'):
             raise ValueError('画質を選んでください。')
         reference=min(item['count']-1,max(0,int(data.get('reference',0))))
+        trim=data.get('trim',[0,item['count']])
+        if not isinstance(trim,list) or len(trim)!=2:raise ValueError('トリミング範囲を確認してください。')
+        start,end=map(int,trim)
+        if not 0<=start<end<=item['count'] or end-start<2 or (end-start)/item['fps']>120.05:
+            raise ValueError('2分以内のトリミング範囲を指定してください。')
+        trim=(start,end)
+        anchors=[{frame:box for frame,box in runner.items() if start<=frame<end} for runner in anchors]
+        if any(not runner for runner in anchors):raise ValueError('トリミング範囲内で選手を指定してください。')
+        reference=max(start,min(end-1,reference))
     except (ValueError,TypeError,KeyError,OverflowError) as error:
         return jsonify(error=str(error) or '指定内容を確認してください。'),400
-    signature=(mode,quality,reference,tuple(tuple(sorted(runner.items())) for runner in anchors))
+    signature=(mode,quality,reference,trim,tuple(tuple(sorted(runner.items())) for runner in anchors))
     with lock:
         for existing_key,existing in jobs.items():
             if existing['upload']!=token or existing.get('signature')!=signature:
@@ -279,7 +308,7 @@ def generate():
         item['active']=True
         item['touched']=time.time()
         jobs[key]={'state':'queued','progress':0,'stage':'処理待ち','upload':token,'signature':signature}
-    executor.submit(run_job,key,item,anchors,mode,reference,quality)
+    executor.submit(run_job,key,item,anchors,mode,reference,quality,trim)
     return jsonify(job=key)
 
 

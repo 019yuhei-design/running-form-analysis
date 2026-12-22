@@ -6,3 +6,8 @@
 .runners:empty::before{content:'動画を開いて選手を検出';grid-column:1/-1;color:var(--muted);font-size:13px;background:#f5f8f7;padding:15px;border-radius:8px;text-align:center}
 .fieldset.compact{grid-template-columns:1fr 1fr}
 .manual-active{color:var(--accent);font-weight:800}
+.trim-panel{margin-top:16px;padding:13px;border:1px solid var(--border);border-radius:10px;background:#f8fbfa}
+.trim-heading,.trim-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}.trim-heading h3{margin:0;font-size:15px}.trim-heading strong{color:var(--accent);font-variant-numeric:tabular-nums}
+.trim-track{height:8px;border-radius:5px;background:#dce6e4;position:relative;overflow:hidden;margin:12px 0 8px}.trim-track span{position:absolute;top:0;bottom:0;left:0;width:100%;background:var(--accent);border-radius:5px}
+.trim-row{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:8px;align-items:center;margin:5px 0}.trim-row label{font-size:12px;font-weight:700}.trim-row output{font-variant-numeric:tabular-nums;color:var(--muted);display:block}.trim-row input{min-width:0;width:100%;accent-color:var(--accent)}.trim-row button{font-size:12px;padding:4px 8px;min-height:35px}.trim-actions{margin-top:8px;justify-content:flex-start;flex-wrap:wrap}.trim-actions .secondary{background:var(--accent);color:white;border-color:var(--accent)}
+@media(max-width:420px){.trim-panel{padding:10px}.trim-row{grid-template-columns:65px minmax(0,1fr) auto;gap:6px}}

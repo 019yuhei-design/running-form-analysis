@@ -6,17 +6,48 @@
   const bones=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[27,29],[29,31],[24,26],[26,28],[28,30],[30,32],[0,7],[0,8]];
   let file=null,objectUrl=null,upload=null,candidates=[],selected=new Set(),reference=0;
   let busy=false,detecting=false,manual=false,drawing=null,sequence=0,initialSeek=false;
+  let trimStart=0,trimEnd=0,trimDirty=false;
 
   const scope=()=>document.querySelector('input[name="scope"]:checked').value;
   const quality=()=>document.querySelector('input[name="quality"]:checked').value;
   const chosen=()=>candidates.filter((_,i)=>selected.has(i));
-  function autoSelect(){
-    selected.clear();
-    if(scope()==='multi'){candidates.forEach((_,i)=>selected.add(i));return;}
-    if(!candidates.length)return;
-    let best=0;
-    candidates.forEach((person,index)=>{if((person.score||0)>(candidates[best].score||0))best=index;});
-    selected.add(best);
+  const inTrim=time=>time>=trimStart-.001&&time<trimEnd;
+  const trimTime=fraction=>trimStart+(trimEnd-trimStart)*fraction;
+  function syncTrim(){
+    const start=Number($('trimStart').value),end=Number($('trimEnd').value),duration=video.duration||1;
+    $('trimStartLabel').textContent=`${start.toFixed(2)}秒`;$('trimEndLabel').textContent=`${end.toFixed(2)}秒`;
+    $('trimLength').textContent=`${(end-start).toFixed(2)}秒`;
+    $('trimRange').style.left=`${start/duration*100}%`;$('trimRange').style.width=`${(end-start)/duration*100}%`;
+    trimDirty=Math.abs(start-trimStart)>.005||Math.abs(end-trimEnd)>.005;
+    $('trimHint').textContent=trimDirty?'範囲を適用すると、その区間で選手を再検出します。':'使いたい走行区間を最大2分まで選べます。';
+  }
+  function changeTrim(which,value){
+    if(busy||detecting||!Number.isFinite(video.duration))return;
+    const gap=Math.min(.25,video.duration);
+    let start=Number($('trimStart').value),end=Number($('trimEnd').value);
+    if(which==='start'){start=Math.max(0,Math.min(value,end-gap));end=Math.min(end,start+120);}
+    else{end=Math.min(video.duration,Math.max(value,start+gap));start=Math.max(start,end-120);}
+    $('trimStart').value=start;$('trimEnd').value=end;
+    video.pause();video.currentTime=Math.min(video.duration-.01,which==='start'?start:end);
+    syncTrim();update();
+  }
+  async function applyTrim(){
+    if(busy||detecting||!file)return;
+    trimStart=Number($('trimStart').value);trimEnd=Number($('trimEnd').value);syncTrim();
+    video.pause();manual=false;
+    // A registered reference outside the new clip cannot be used safely.
+    if(candidates.some(person=>!(person.anchors||[person]).some(anchor=>inTrim(anchor.time))))resetCandidates();
+    else candidates=candidates.map(person=>{
+      if(inTrim(person.time))return person;
+      const anchor=(person.anchors||[person]).find(anchor=>inTrim(anchor.time));
+      return {...person,...anchor,skeleton:null};
+    });
+    const saved=candidates.find((_,index)=>selected.has(index))||candidates[0];
+    const time=saved&&inTrim(saved.time)?saved.time:trimTime(.45);
+    reference=time;
+    if(Math.abs(video.currentTime-time)>.015){pendingInitialDetect=true;video.currentTime=time;}
+    else await detectPeople(true,true);
+    update();
   }
   const timeLabel=value=>{const s=Math.max(0,Math.floor(value||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
   function clothingSignature(person,image){
@@ -83,13 +114,14 @@
   function message(text,error=false){$('message').textContent=text;$('message').classList.toggle('error',error);}
   function update(){
     const ready=!!(file&&video.videoWidth);
-    $('generate').disabled=busy||detecting||!chosen().length;
+    $('generate').disabled=busy||detecting||trimDirty||!chosen().length;
     $('file').disabled=busy;
-    $('detect').disabled=busy||detecting||!ready;
-    $('more').disabled=busy||detecting||!ready;
-    $('manual').disabled=busy||!ready;
+    $('detect').disabled=busy||detecting||trimDirty||!ready;
+    $('more').disabled=busy||detecting||trimDirty||!ready;
+    $('manual').disabled=busy||detecting||trimDirty||!ready;
     $('play').disabled=busy||!ready;slider.disabled=busy||!ready;
-    $('all').disabled=busy||!candidates.length; $('clear').disabled=busy||!selected.size;
+    $('all').disabled=busy||detecting||trimDirty||!candidates.length; $('clear').disabled=busy||detecting||!selected.size;
+    for(const id of ['trimStart','trimEnd','setTrimStart','setTrimEnd','applyTrim','resetTrim'])$(id).disabled=busy||detecting||!ready;
     document.querySelectorAll('input[name="scope"],input[name="mode"],input[name="quality"]').forEach(node=>node.disabled=busy);
     $('count').textContent=`${selected.size}人選択`;
     $('manual').classList.toggle('manual-active',manual);
@@ -97,17 +129,17 @@
     const list=$('runners');list.replaceChildren();
     candidates.forEach((candidate,i)=>{
       const button=document.createElement('button');button.type='button';button.className='runner';
-      button.textContent=`選手${i+1}`;button.disabled=busy||detecting;button.classList.toggle('active',selected.has(i));
+      button.textContent=`選手${i+1}`;button.disabled=busy||detecting||trimDirty;button.classList.toggle('active',selected.has(i));
       button.setAttribute('aria-pressed',String(selected.has(i)));button.addEventListener('click',()=>toggle(i));list.append(button);
     });
     draw();
   }
   function toggle(index){
-    if(busy)return;
+    if(busy||detecting||trimDirty)return;
     if(scope()==='one'){selected.clear();selected.add(index);}
     else if(selected.has(index))selected.delete(index);else selected.add(index);
     reference=(candidates[index].anchors?.at(-1)||candidates[index]).time;
-    if(Math.abs(video.currentTime-candidates[index].time)>.16){video.pause();video.currentTime=candidates[index].time;}
+    if(inTrim(candidates[index].time)&&Math.abs(video.currentTime-candidates[index].time)>.16){video.pause();video.currentTime=candidates[index].time;}
     message(selected.size?`${selected.size}人を選択しました。動画を生成できます。`:'映像の選手をタップしてください。');update();
   }
   function tagPositions(){
@@ -157,30 +189,39 @@
   function resetCandidates(){candidates=[];selected.clear();reference=video.currentTime;update();}
   function initialFrame(){
     if(!initialSeek)return;initialSeek=false;
-    if(video.duration>.8){video.currentTime=video.duration*.45;return;}
-    detectPeople(false,true);
+    if(trimEnd-trimStart>.2){video.currentTime=trimTime(.45);return;}
+    pendingInitialDetect=false;detectPeople(true,true);
   }
   let pendingInitialDetect=false;
   video.addEventListener('loadedmetadata',()=>{
     const w=video.videoWidth,h=video.videoHeight;if(!w||!h)return;
     canvas.width=w;canvas.height=h;$('stage').style.aspectRatio=`${w}/${h}`;
     canvas.hidden=false;slider.max=video.duration;$('time').textContent=`0:00 / ${timeLabel(video.duration)}`;
+    trimStart=0;trimEnd=Math.min(video.duration,120);
+    for(const id of ['trimStart','trimEnd'])$(id).max=video.duration;
+    $('trimStart').value=trimStart;$('trimEnd').value=trimEnd;$('trimPanel').hidden=false;syncTrim();
     update();
   });
-  video.addEventListener('loadeddata',()=>{if(initialSeek){pendingInitialDetect=true;initialFrame();if(video.duration<=.8)pendingInitialDetect=false;}});
-  video.addEventListener('seeked',()=>{draw();if(pendingInitialDetect){pendingInitialDetect=false;detectPeople(false,true);}});
-  video.addEventListener('timeupdate',()=>{slider.value=video.currentTime;$('time').textContent=`${timeLabel(video.currentTime)} / ${timeLabel(video.duration)}`;draw();});
+  video.addEventListener('loadeddata',()=>{if(initialSeek){pendingInitialDetect=true;initialFrame();}});
+  video.addEventListener('seeked',()=>{draw();if(pendingInitialDetect){pendingInitialDetect=false;detectPeople(true,true);}});
+  video.addEventListener('timeupdate',()=>{if(!video.paused&&!trimDirty&&video.currentTime>=trimEnd)video.pause();slider.value=video.currentTime;$('time').textContent=`${timeLabel(video.currentTime)} / ${timeLabel(video.duration)}`;draw();});
   video.addEventListener('play',()=>{$('play').textContent='Ⅱ';});
   video.addEventListener('pause',()=>{$('play').textContent='▶';});
   video.addEventListener('error',()=>{message('この形式をブラウザで再生できません。MP4動画をお試しください。',true);});
-  $('play').addEventListener('click',()=>video.paused?video.play().catch(()=>{}):video.pause());
+  $('play').addEventListener('click',()=>{if(video.paused){if(!trimDirty&&!inTrim(video.currentTime))video.currentTime=trimStart;video.play().catch(()=>{});}else video.pause();});
   slider.addEventListener('input',()=>{video.pause();video.currentTime=Number(slider.value);});
+  $('trimStart').addEventListener('input',event=>changeTrim('start',Number(event.target.value)));
+  $('trimEnd').addEventListener('input',event=>changeTrim('end',Number(event.target.value)));
+  $('setTrimStart').addEventListener('click',()=>changeTrim('start',video.currentTime));
+  $('setTrimEnd').addEventListener('click',()=>changeTrim('end',video.currentTime));
+  $('applyTrim').addEventListener('click',applyTrim);
+  $('resetTrim').addEventListener('click',()=>{$('trimStart').value=0;$('trimEnd').value=Math.min(video.duration,120);applyTrim();});
 
   async function detectPeople(thorough=false,autoScene=false){
-    if(!file||video.readyState<2||busy||detecting)return;
+    if(!file||video.readyState<2||busy||detecting||trimDirty)return;
+    if(!inTrim(video.currentTime)){pendingInitialDetect=true;video.currentTime=trimTime(.45);return;}
     video.pause();manual=false;detecting=true;const serial=++sequence;let at=video.currentTime;
     const wasEmpty=!candidates.length;
-    const selectAll=scope()==='multi'&&selected.size===candidates.length;
     $('videoHint').textContent='この場面に映る選手を探しています…';message('選手を自動検出中…');update();
     try{
       async function recognize(expanded){
@@ -197,26 +238,27 @@
         let timer;const done=()=>{clearTimeout(timer);video.removeEventListener('seeked',done);resolve();};
         video.addEventListener('seeked',done,{once:true});timer=setTimeout(()=>{video.removeEventListener('seeked',done);reject(new Error('動画の場面を読み込めませんでした。'));},4000);video.currentTime=time;
       });}
-      let data=await recognize(thorough===true||scope()==='multi');
-      if(!data.people.length&&!thorough&&video.duration>1){
+      const expanded=thorough===true||scope()==='multi';
+      let data=await recognize(expanded);
+      if(!data.people.length&&trimEnd-trimStart>1){
         // Only scan neighbouring scenes when the chosen frame contains no
         // person, avoiding extra work for the usual case.
         for(const fraction of [.65,.25]){
           if(serial!==sequence)return;
-          const time=video.duration*fraction;if(Math.abs(time-at)<.2)continue;
+          const time=trimTime(fraction);if(Math.abs(time-at)<.2)continue;
           $('videoHint').textContent='別の場面から選手を探しています…';await seekTo(time);
           at=video.currentTime;data=await recognize(false);if(data.people.length)break;
         }
       }
-      if(autoScene&&data.people.length&&video.duration>2&&Math.max(...data.people.map(person=>person.side??.5))<.50){
+      if(autoScene&&wasEmpty&&data.people.length&&trimEnd-trimStart>2&&Math.max(...data.people.map(person=>person.side??.5))<.50){
         // A front/back view is often a poor reference for horizontal replay.
         // Automatically examine one nearby scene before asking the user.
         const best=data,bestTime=at;
         const rank=scene=>Math.max(...scene.people.map(person=>(person.score||0)+.38*(person.side||0)),0);
-        const alternative=video.duration*(at/video.duration<.5?.65:.35);
+        const alternative=trimTime(at<trimTime(.5)?.65:.35);
         if(Math.abs(alternative-at)>.25){
           $('videoHint').textContent='横向きに映る場面を探しています…';await seekTo(alternative);
-          const next=await recognize(scope()==='multi');
+          const next=await recognize(expanded);
           if(serial!==sequence)return;
           if(rank(next)>rank(best)+.04){data=next;at=video.currentTime;}
           else{await seekTo(bestTime);data=best;at=bestTime;}
@@ -227,11 +269,10 @@
       const found=data.people.map(person=>({box:person.box.map((value,i)=>value*(i%2===0?sx:sy)),skeleton:person.skeleton?.map(([x,y,visibility])=>[x*sx,y*sy,visibility]),score:person.score,time:at}));
       found.forEach(person=>person.appearance=clothingSignature(person,video));
       mergeCandidates(found);
-      if(wasEmpty){reference=at;autoSelect();}
-      else if(selectAll&&found.length) candidates.forEach((_,i)=>selected.add(i));
+      if(wasEmpty)reference=at;
       const visible=candidates.filter(person=>Math.abs(person.time-at)<.16).length;
       $('videoHint').textContent=visible?`${visible}人を認識しました。登録済みの番号は維持しています。`:'この場面で登録済みの選手を確認できませんでした。番号は維持しています。';
-      message(selected.size?`${selected.size}人の選択を保持しています。そのまま生成できます。`:'選手の番号をタップしてください。');
+      message(selected.size?`${selected.size}人の選択を保持しています。そのまま生成できます。`:visible?'どの選手を追尾しますか？ 骨格線の番号をタップしてください。':'選手を認識できませんでした。別の場面を選んでください。');
     }catch(error){if(serial===sequence){message(error.message,true);$('videoHint').textContent='別の場面で再検出するか、手動で囲んでください。';}}
     finally{if(serial===sequence){detecting=false;update();}}
   }
@@ -239,7 +280,7 @@
   $('more').addEventListener('click',()=>detectPeople(true));
   $('manual').addEventListener('click',()=>{manual=!manual;video.pause();$('videoHint').textContent=manual?(selected.size===1?`選手${[...selected][0]+1}の全身を囲んで、同じ番号の位置を修正します。`:'選手の頭から足までドラッグして囲んでください。'):'検出した選手をタップして選択できます。';update();});
   canvas.addEventListener('pointerdown',event=>{
-    if(!file||busy||detecting)return;
+    if(!file||busy||detecting||trimDirty||!inTrim(video.currentTime))return;
     video.pause();canvas.setPointerCapture(event.pointerId);drawing={start:point(event),box:null};event.preventDefault();
   });
   canvas.addEventListener('pointermove',event=>{if(drawing&&manual){drawing.box=boxBetween(drawing.start,point(event));draw();}});
@@ -267,12 +308,12 @@
   canvas.addEventListener('pointercancel',()=>{drawing=null;draw();});
   $('all').addEventListener('click',()=>{document.querySelector('input[name="scope"][value="multi"]').checked=true;selected=new Set(candidates.map((_,i)=>i));update();});
   $('clear').addEventListener('click',()=>{selected.clear();update();});
-  document.querySelectorAll('input[name="scope"]').forEach(node=>node.addEventListener('change',()=>{autoSelect();if(selected.size)message(`AIが${selected.size}人を自動選択しました。`);update();if(scope()==='multi'&&file&&candidates.length<8&&!detecting&&!busy)detectPeople(true);}));
+  document.querySelectorAll('input[name="scope"]').forEach(node=>node.addEventListener('change',()=>{if(scope()==='one'&&selected.size>1)selected=new Set([[...selected][0]]);message('追尾する選手の番号をタップしてください。');update();}));
 
   $('file').addEventListener('change',event=>{
     const next=event.target.files[0];if(!next)return;
     if(next.size>120*1024*1024){message('動画は120MB以下にしてください。',true);return;}
-    sequence++;detecting=false;file=next;upload=null;manual=false;resetCandidates();initialSeek=true;pendingInitialDetect=false;
+    sequence++;detecting=false;file=next;upload=null;manual=false;trimStart=0;trimEnd=0;trimDirty=false;$('trimPanel').hidden=true;resetCandidates();initialSeek=true;pendingInitialDetect=false;
     $('resultPanel').hidden=true;$('resultVideo').removeAttribute('src');$('progressBox').hidden=true;
     if(objectUrl)URL.revokeObjectURL(objectUrl);
     objectUrl=URL.createObjectURL(file);video.preload='auto';video.src=objectUrl;video.hidden=false;canvas.hidden=true;$('empty').hidden=true;
@@ -316,13 +357,15 @@
     }
   }
   $('generate').addEventListener('click',async()=>{
-    const people=chosen();if(!people.length||busy)return;
+    const people=chosen();if(!people.length||busy||trimDirty)return;
     const mode=document.querySelector('input[name="mode"]:checked').value,q=quality();
     busy=true;video.pause();update();$('progressBox').hidden=false;$('progress').value=0;$('percent').textContent='0%';
     try{
       async function start(){const data=await sendVideo();const frame=time=>Math.min(data.frames-1,Math.max(0,Math.round(time*data.fps)));
         const sx=data.width/video.videoWidth,sy=data.height/video.videoHeight;
-        const body={upload:data.upload,runners:people.map(person=>(person.anchors||[person]).map(anchor=>({frame:frame(anchor.time),box:anchor.box.map((value,index)=>value*(index%2===0?sx:sy))}))),mode,quality:q,reference:frame(reference)};
+        const start=Math.max(0,Math.min(data.frames-2,Math.round(trimStart*data.fps)));
+        const end=Math.max(start+2,Math.min(data.frames,Math.round(trimEnd*data.fps)));
+        const body={upload:data.upload,runners:people.map(person=>(person.anchors||[person]).filter(anchor=>inTrim(anchor.time)).map(anchor=>({frame:Math.min(end-1,Math.max(start,frame(anchor.time))),box:anchor.box.map((value,index)=>value*(index%2===0?sx:sy))}))),mode,quality:q,reference:frame(reference),trim:[start,end]};
         return fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
       let send=await start();if(send.status===404){upload=null;send=await start();}
       const result=await send.json();if(!send.ok){if(send.status===404)upload=null;throw new Error(result.error||'生成を開始できませんでした。');}

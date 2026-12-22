@@ -27,16 +27,24 @@
           <canvas id="overlay" hidden aria-label="選手の全身を囲む"></canvas>
         </div>
         <div class="transport"><button class="transport-button" id="play" type="button" disabled aria-label="再生">▶</button><input id="timeline" type="range" min="0" max="1" value="0" step=".01" disabled aria-label="再生位置"><span id="time">0:00 / 0:00</span></div>
+        <section class="trim-panel" id="trimPanel" hidden aria-labelledby="trimTitle">
+          <div class="trim-heading"><h3 id="trimTitle">トリミング</h3><strong id="trimLength">0.0秒</strong></div>
+          <div class="trim-track" aria-hidden="true"><span id="trimRange"></span></div>
+          <div class="trim-row"><label for="trimStart">開始 <output id="trimStartLabel">0.0秒</output></label><input id="trimStart" type="range" min="0" max="1" step=".001" value="0"><button type="button" id="setTrimStart" class="secondary">現在位置</button></div>
+          <div class="trim-row"><label for="trimEnd">終了 <output id="trimEndLabel">0.0秒</output></label><input id="trimEnd" type="range" min="0" max="1" step=".001" value="1"><button type="button" id="setTrimEnd" class="secondary">現在位置</button></div>
+          <div class="trim-actions"><button type="button" id="applyTrim" class="secondary">範囲を適用・AI検出</button><button type="button" id="resetTrim" class="text-button">全範囲に戻す</button></div>
+          <p class="hint" id="trimHint">使いたい走行区間を最大2分まで選べます。</p>
+        </section>
         <div class="detect-actions"><button id="detect" class="secondary" type="button" disabled>AIで選び直す</button><button id="more" class="text-button" type="button" disabled>精密認識</button><button id="manual" class="text-button" type="button" disabled>手動で囲む</button></div>
-        <p class="hint" id="videoHint">動画を選ぶと、AIが選手を見つけて自動選択します。</p>
+        <p class="hint" id="videoHint">動画を選ぶと、AIが選手を自動検出します。</p>
       </section>
       <section class="panel settings" aria-labelledby="settings-title">
         <h2 id="settings-title">選手と生成方法</h2>
-        <div class="label-row"><label>出力する選手</label><span id="count" class="muted">0人選択</span></div>
+        <div class="label-row"><label>どの選手を検出しますか？</label><span id="count" class="muted">0人選択</span></div>
         <div id="runners" class="runners" aria-label="選手を選択"></div>
-        <p class="hint">AIが選手を選択します。変更するときは骨格線の番号をタップ。</p>
+        <p class="hint">映像の骨格線または番号をタップして、追尾する選手を選んでください。</p>
         <div class="selection-actions"><button type="button" id="all" class="secondary" disabled>全員を選択</button><button type="button" id="clear" class="text-button" disabled>選択を解除</button></div>
-        <fieldset class="fieldset compact"><legend>選択方法</legend><label class="choice"><input type="radio" name="scope" value="one" checked><span>主な選手1人</span></label><label class="choice"><input type="radio" name="scope" value="multi"><span>検出した全員</span></label></fieldset>
+        <fieldset class="fieldset compact"><legend>選択方法</legend><label class="choice"><input type="radio" name="scope" value="one" checked><span>選手1人</span></label><label class="choice"><input type="radio" name="scope" value="multi"><span>複数の選手</span></label></fieldset>
         <fieldset class="fieldset"><legend>映像の種類</legend><label class="choice mode"><input type="radio" name="mode" value="natural" checked><span><strong>真横ビュー生成</strong><small>実写の走りを横向きに合成</small></span></label><label class="choice mode"><input type="radio" name="mode" value="broadcast"><span><strong>実写追尾</strong><small>元の映像を選手に合わせて補正</small></span></label></fieldset>
         <fieldset class="fieldset compact"><legend>生成速度</legend><label class="choice mode"><input type="radio" name="quality" value="smooth" checked><span><strong>なめらか</strong><small>60fps・432p・おすすめ</small></span></label><label class="choice mode"><input type="radio" name="quality" value="fast"><span><strong>軽量</strong><small>30fps・360p</small></span></label></fieldset>
         <button type="button" id="generate" class="primary" disabled>動画を生成する <span aria-hidden="true">→</span></button>
@@ -49,7 +57,7 @@
       <video id="resultVideo" controls playsinline></video>
       <p id="resultNote" class="hint"></p>
     </section>
-    <section id="instructions" class="howto"><h2>使い方</h2><ol><li><strong>動画を選ぶ</strong><span>選手が映っている練習・レース動画を開きます。</span></li><li><strong>AIが選手を認識</strong><span>自動選択された選手を確認。変更するときは番号をタップできます。</span></li><li><strong>動画を生成する</strong><span>選択した1人または複数人の映像を作成できます。</span></li></ol><p class="footnote">真横ビューは実写の短い走行区間を繰り返して合成する機能です。軽量モードでは選択した場面を中心に処理します。分析するときは元動画も確認してください。動画は処理用の一時ファイルとして扱われます。</p></section>
+    <section id="instructions" class="howto"><h2>使い方</h2><ol><li><strong>動画を選ぶ</strong><span>必要に応じて開始・終了位置を指定し、範囲を適用します。</span></li><li><strong>AIが選手を認識</strong><span>骨格線に付いた番号から追尾したい選手を選びます。</span></li><li><strong>動画を生成する</strong><span>指定した範囲で1人または複数人の映像を作成できます。</span></li></ol><p class="footnote">真横ビューは実写の短い走行区間を繰り返して合成する機能です。軽量モードでは選択した場面を中心に処理します。分析するときは元動画も確認してください。動画は処理用の一時ファイルとして扱われます。</p></section>
   </main>
   <footer>RunView</footer>
   <script src="{{ url_for('static',filename='app.js') }}" defer></script>
