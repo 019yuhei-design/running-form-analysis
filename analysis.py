@@ -8,6 +8,11 @@ import cv2
 import numpy as np
 import mediapipe as mp
 
+# The hosted free instance has a small CPU allocation. Avoid OpenCV creating
+# competing worker threads for each optical-flow and resize operation.
+if os.getenv("RENDER"):
+    cv2.setNumThreads(1)
+
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
@@ -25,6 +30,9 @@ MODEL_PATH = os.path.join(
 
 # Conservative upper bound for rejecting incompatible distance/time estimates.
 MAX_STEP_SPEED = 13.0
+
+class NoRunnerDetected(ValueError):
+    pass
 
 
 # ==========================================
@@ -1331,7 +1339,7 @@ def track_frame(runs,poses,frame,t,group):
         runs.append(run)
 
 
-def analyze_video(path, outpath, point, start, condition, deadline, fast=True, end=None):
+def analyze_video(path, outpath, point, start, condition, deadline, fast=True, end=None, high_res=False):
     cap = cv2.VideoCapture(path)
     out = None
     group = point is None
@@ -1381,7 +1389,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                 if not ok:
                     raise RuntimeError()
                 frame = cv2.resize(img,shape)
-                small = cv2.resize(frame,size(720 if short_clip or not fast else 480))
+                small = cv2.resize(frame,size(720 if short_clip or not fast or high_res else 480))
                 rgb = mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(small,cv2.COLOR_BGR2RGB))
                 detected = detector.detect_for_video(rgb,round((i-1)*1000/fps))
                 poses = detected.pose_landmarks
@@ -1454,7 +1462,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
         if group:
             entries = [entry for entry in entries if entry['detected']>=max(3,hz*.35) or entry['contacts']]
         if not entries:
-            raise ValueError("追跡できませんでした。全身が大きく映る場面で試してください。")
+            raise NoRunnerDetected("追跡できませんでした。全身が大きく映る場面を切り取るか、軽量化をオフにして再試行してください。")
         for entry in entries:
             if not entry['ready']:
                 continue

@@ -46,6 +46,8 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if r.error %}<p role="alert">{{r.error}}</p>
 {% else %}
 {% if r.trim_end is defined %}<p class="trim-result"><b>解析した区間</b>　元動画の {{'%.2f'|format(r.trim_start)}}〜{{'%.2f'|format(r.trim_end)}}秒</p><small>再生時間と測定時刻は切り取った区間の先頭を0秒として表示します。</small>{% endif %}
+{% if r.compacted %}<p class="compacted-result"><b>動画を軽量化して解析しました</b></p>{% endif %}
+{% if r.retried_tracking %}<p>精細な骨格認識に切り替えて走者を検出しました。</p>{% endif %}
 <video controls playsinline src="{{r.video_url}}"></video>
 <button onclick="removeClip(this)">動画を削除</button>
 <small>30分後に再生期限が切れます。</small>
