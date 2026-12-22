@@ -112,7 +112,7 @@ def valid_metadata(metadata):
 def normalize_video(source):
     destination=source.parent/'normalized.mp4'
     command=['ffmpeg','-nostdin','-y','-loglevel','error','-i',str(source),
-        '-map','0:v:0','-map','0:a:0?','-t','121',
+        '-map','0:v:0','-map','0:a:0?',
         '-vf',"fps=30,scale='min(1280,iw)':-2",'-c:v','libx264','-preset','ultrafast',
         '-threads','1','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(destination)]
     subprocess.run(command,check=True,timeout=120,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -256,7 +256,9 @@ def run_job(key,item,anchors,mode,reference,quality,trim):
         app.logger.exception('RunView generation failed')
         update_job(key,state='error',stage='処理に失敗しました',error=str(error)[:350])
     finally:
-        if trimmed is not None:trimmed.unlink(missing_ok=True)
+        if trimmed is not None:
+            try:trimmed.unlink(missing_ok=True)
+            except OSError:app.logger.warning('Temporary trimmed video could not be removed',exc_info=True)
         with lock:
             original['active']=False
             original['touched']=time.time()
