@@ -3,6 +3,7 @@
 
 import os
 import math
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -342,6 +343,14 @@ class Run:
             # A genuinely side-on landing interval takes precedence over estimates
             # built from oblique views or approximate ankle transitions.
             directional={} if contacts else dict(side_reference)
+            # A short side-view estimate can be distorted by one imperfect
+            # landing transition. Suppress it when the larger set of observed
+            # transitions strongly disagrees about the same direction.
+            if directional:
+                observed=integrated_contact_distances(self.foot_samples,self.metric_positions,hz,min_intervals=1)
+                directional={key:value for key,value in directional.items()
+                             if key not in observed or abs(value-observed[key])<=.20*max(value,observed[key])}
+                side_reference=dict(directional)
             direction_method={key:"真横に近い区間の着地候補の概算" for key in directional}
             if not directional and not contacts and condition!="other":
                 world_reference=approximate_directional_steps(self.world_foot_samples,hz,min_intervals=3)
@@ -1344,10 +1353,12 @@ def track_frame(runs,poses,frame,t,group):
         runs.append(run)
 
 
-def analyze_video(path, outpath, point, start, condition, deadline, fast=True, end=None, high_res=False, region=None):
+def analyze_video(path, outpath, point, start, condition, deadline, fast=True, end=None, high_res=False, region=None, target=None):
     cap = cv2.VideoCapture(path)
     out = None
-    group = point is None
+    group = point is None and target is None
+    if target is not None:
+        point=target
     runs = [] if group else [Run(1,point,0)]
     try:
         fps = cap.get(cv2.CAP_PROP_FPS)
@@ -1383,11 +1394,13 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
         if not out.isOpened():
             raise RuntimeError()
         opts = vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=MODEL_PATH),
-            running_mode=vision.RunningMode.VIDEO,num_poses=10)
+            running_mode=vision.RunningMode.VIDEO,num_poses=3 if target is not None else 10)
         count = 0
         previous_gray = previous_mask = None
         camera_offset = np.zeros(2)
         camera_segment = 0
+        target_center=None
+        template=None
         with vision.PoseLandmarker.create_from_options(opts) as detector:
             i = 0
             while (end is None or i<frame_limit) and cap.grab():
@@ -1405,12 +1418,63 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                     x0,y0,x1,y1=crop
                     img=img[y0:y1,x0:x1]
                 frame = cv2.resize(img,shape)
-                small = cv2.resize(img,size(1280)) if high_res or not fast else cv2.resize(frame,size(720 if short_clip else 480))
+                target_box=None
+                target_matched=True
+                if target is not None:
+                    if target_center is None:
+                        raw=np.asarray(target)*[w,h]
+                        target_center=np.asarray([round(raw[0]/8)*8,int(raw[1])],float)
+                    x,y=target_center.astype(int)
+                    radius=max(4,round(min(w,h)*.014))
+                    if template is None:
+                        x=max(radius,min(w-radius,x));y=max(radius,min(h-radius,y))
+                        template=img[y-radius:y+radius,x-radius:x+radius].copy()
+                    else:
+                        target_matched=False
+                        search=max(36,round(w*.075))
+                        x0=max(0,x-search);y0=max(0,y-search)
+                        x1=min(w,x+search);y1=min(h,y+search)
+                        if x1-x0>=template.shape[1] and y1-y0>=template.shape[0]:
+                            scores=cv2.matchTemplate(img[y0:y1,x0:x1],template,cv2.TM_SQDIFF_NORMED)
+                            score,_,loc,_=cv2.minMaxLoc(scores)
+                            if score<.23:
+                                target_center=np.asarray([x0+loc[0]+radius,y0+loc[1]+radius])
+                                target_matched=True
+                    x,y=target_center.astype(int)
+                    cw,ch=min(w,max(100,int(w*.32))),min(h,max(100,int(h*.42)))
+                    left=max(0,min(w-cw,x-cw//2));top=max(0,min(h-ch,y-ch//2))
+                    target_box=(left,top,cw,ch)
+                    small=img[top:top+ch,left:left+cw]
+                else:
+                    small = cv2.resize(img,size(1280)) if high_res or not fast else cv2.resize(frame,size(720 if short_clip else 480))
                 rgb = mp.Image(image_format=mp.ImageFormat.SRGB,data=cv2.cvtColor(small,cv2.COLOR_BGR2RGB))
                 detected = detector.detect_for_video(rgb,round((i-1)*1000/fps))
                 poses = detected.pose_landmarks
                 worlds = getattr(detected,"pose_world_landmarks",[])
-                track_frame(runs,poses,frame,count*step/fps,group)
+                if target_box:
+                    left,top,cw,ch=target_box
+                    poses=[[SimpleNamespace(x=(p.x*cw+left)/w,y=(p.y*ch+top)/h,z=p.z,visibility=p.visibility)
+                            for p in pose] for pose in poses]
+                    run=runs[0]
+                    candidates=[]
+                    for index,pose in enumerate(poses):
+                        center=np.mean([(pose[k].x*w,pose[k].y*h) for k in (11,12,23,24)],axis=0)
+                        torso=np.linalg.norm(np.asarray([pose[11].x*w,pose[11].y*h])-np.asarray([pose[23].x*w,pose[23].y*h]))
+                        distance=np.linalg.norm(center-target_center)
+                        if min(pose[k].visibility for k in (11,12,23,24))>=.5 and torso>=8 and distance<max(15,torso*.75):
+                            candidates.append((distance,index))
+                    candidates.sort()
+                    if target_matched and candidates and (len(candidates)==1 or candidates[1][0]-candidates[0][0]>8):
+                        index=candidates[0][1]
+                        run.tracker.point=target_center/[w,h]
+                        run.tracker.last=None
+                        run.tracker.lost=False
+                        track_frame(runs,[poses[index]],frame,count*step/fps,False)
+                        if len(run.times)==1:
+                            run.start=run.times[0]
+                    # Missing or ambiguous frames remain unmeasured, with the same runner ID.
+                else:
+                    track_frame(runs,poses,frame,count*step/fps,group)
                 gray = cv2.cvtColor(cv2.resize(frame,motion_shape),cv2.COLOR_BGR2GRAY)
                 if previous_gray is not None:
                     shift = background_shift(previous_gray,gray,previous_mask)
@@ -1470,9 +1534,13 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                     run.view_projections.append(projection)
                 count += 1
 
-                if not group and runs[0].tracker.lost:
+                if target is None and not group and runs[0].tracker.lost:
                     break
         hz = fps/step
+        if target is not None and runs[0].times:
+            track_times=runs[0].times
+            runs[0].tracker.lost=(track_times[0]>.2 or (count-1)/hz-track_times[-1]>.2
+                                  or any(b-a>.2 for a,b in zip(track_times,track_times[1:])))
         entries = [r.summary(condition,hz) for r in runs if r.angles and
                    (not group or len(r.angles)>=3)]
         if group:
