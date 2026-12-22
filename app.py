@@ -217,7 +217,7 @@ def run_job(key,item,anchors,mode,reference,quality):
                 else:
                     from group_natural import generate_group_natural
                     generate_group_natural(item['source'],destination,paths,progress,reference,quality)
-            except RuntimeError:
+            except (RuntimeError,ValueError):
                 app.logger.info('Side-view generation unavailable; using original footage tracking',exc_info=True)
                 update_job(key,stage='別の角度の映像に対応するため実写追尾に切替中')
                 output_mode='broadcast'
