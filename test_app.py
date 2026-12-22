@@ -251,6 +251,28 @@ class Tests(unittest.TestCase):
             self.assertAlmostEqual(float(frame[0,0].mean()),45,delta=7)
             video.release()
 
+    def test_zoom_region_is_used_in_analysis_and_output(self):
+        import cv2, time, tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from analysis import analyze_video
+        with tempfile.TemporaryDirectory() as folder:
+            src=str(Path(folder)/"input.mp4")
+            dst=str(Path(folder)/"output.mp4")
+            writer=cv2.VideoWriter(src,cv2.VideoWriter_fourcc(*"mp4v"),30,(200,200))
+            for _ in range(30):
+                writer.write(np.zeros((200,200,3),np.uint8))
+            writer.release()
+            with patch("analysis.vision.PoseLandmarker.create_from_options") as create:
+                detector=create.return_value.__enter__.return_value
+                detector.detect_for_video.return_value=SimpleNamespace(pose_landmarks=[pose(.5)])
+                result=analyze_video(src,dst,None,0,None,time.monotonic()+20,region=(.7,.5))
+            self.assertEqual(len(result["runners"]),1)
+            video=cv2.VideoCapture(dst)
+            self.assertEqual(video.get(cv2.CAP_PROP_FRAME_WIDTH),120)
+            self.assertEqual(video.get(cv2.CAP_PROP_FRAME_HEIGHT),120)
+            video.release()
+
     def test_directional_steps(self):
         from analysis import directional_steps, instant_foot_width, stride_reason, integrated_contact_distances, directional_disagreement
         feet,positions=[],[]

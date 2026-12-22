@@ -257,12 +257,25 @@ def analyze():
                     row["compacted"]=True
                 fast=request.form.get("mode")!="detail"
                 condition=request.form.get(f"condition{i}")
+                region=None
+                if request.form.get(f"zoom{i}"):
+                    try:
+                        x,y=map(float,request.form[f"zoom{i}"].split(","))
+                        if not (0<=x<=1 and 0<=y<=1):
+                            raise ValueError()
+                        region=(x,y)
+                    except ValueError:
+                        raise ValueError("遠距離の拡大位置を選び直してください。")
+                options={"region":region} if region else {}
+                distant=request.form.get(f"distance_mode{i}")=="on"
+                if distant:
+                    options["high_res"]=True
                 try:
-                    metrics = analysis.analyze_video(src,tmp,None,start,condition,deadline,fast,end=end)
+                    metrics = analysis.analyze_video(src,tmp,None,start,condition,deadline,fast,end=end,**options)
                 except analysis.NoRunnerDetected:
-                    if not fast or deadline-time.monotonic()<30:
+                    if not fast or distant or deadline-time.monotonic()<30:
                         raise
-                    metrics = analysis.analyze_video(src,tmp,None,start,condition,deadline,fast,end=end,high_res=True)
+                    metrics = analysis.analyze_video(src,tmp,None,start,condition,deadline,fast,end=end,high_res=True,**options)
                     row["retried_tracking"]=True
                 if compact_range:
                     row.update(trim_start=round(compact_range[0],2),trim_end=round(compact_range[1],2))
