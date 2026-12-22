@@ -59,7 +59,8 @@ def detect_people(image,max_people=8,thorough=False):
                 else:candidates[duplicate]=entry
     with vision.PoseLandmarker.create_from_options(options) as detector:
         scan(detector,0,0,width,height)
-        if (thorough or not candidates) and len(candidates)<max_people:
+        distant=bool(candidates) and max(item['box'][3] for item in candidates)<height*.24
+        if (thorough or not candidates or distant) and len(candidates)<max_people:
             # Overlapping subframes recover smaller runners missed by a full
             # frame pass. The extra work runs only on request or when no person
             # was found by the fast pass.

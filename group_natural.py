@@ -69,7 +69,7 @@ def _generate_group(source,destination,paths,progress,hint,cache,quality):
     output_fps=30 if quality=='fast' else 60
     for i,path in enumerate(paths):
         try:
-            first,last,fps,_,frames,speed=build_cycle(source,path,lambda p,i=i:progress((i+p/100)/len(paths)*56),hint,quality)
+            first,last,fps,_,frames,speed=build_cycle(source,path,lambda p,i=i:progress((i+p/100)/len(paths)*56),hint,quality,restore_frames=len(paths)<=2)
             filename=cache/f'runner-{i}.npy'
             np.save(filename,np.asarray(frames,dtype=np.uint8))
             del frames

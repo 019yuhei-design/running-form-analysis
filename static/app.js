@@ -121,7 +121,7 @@
     resetCandidates();$('videoHint').textContent='この場面に映る選手を探しています…';message('選手を自動検出中…');update();
     try{
       async function recognize(expanded){
-        const image=document.createElement('canvas');const ratio=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight));
+        const image=document.createElement('canvas');const ratio=Math.min(1,1280/Math.max(video.videoWidth,video.videoHeight));
         image.width=Math.round(video.videoWidth*ratio);image.height=Math.round(video.videoHeight*ratio);
         image.getContext('2d').drawImage(video,0,0,image.width,image.height);
         const blob=await new Promise(resolve=>image.toBlob(resolve,'image/jpeg',.8));

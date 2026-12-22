@@ -218,7 +218,14 @@ def generate():
         reference=min(item['count']-1,max(0,int(data.get('reference',0))))
     except (ValueError,TypeError,KeyError,OverflowError) as error:
         return jsonify(error=str(error) or '指定内容を確認してください。'),400
+    signature=(mode,quality,reference,tuple(tuple(sorted(runner.items())) for runner in anchors))
     with lock:
+        for existing_key,existing in jobs.items():
+            if existing['upload']!=token or existing.get('signature')!=signature:
+                continue
+            if existing['state'] in ('queued','processing') or (existing['state']=='done' and existing.get('result') and existing['result'].is_file()):
+                item['touched']=time.time()
+                return jsonify(job=existing_key)
         if item['active']:
             return jsonify(error='この動画を処理中です。'),409
         if sum(row['state'] in ('queued','processing') for row in jobs.values())>=MAX_ACTIVE:
@@ -226,7 +233,7 @@ def generate():
         key=secrets.token_urlsafe(24)
         item['active']=True
         item['touched']=time.time()
-        jobs[key]={'state':'queued','progress':0,'stage':'処理待ち','upload':token}
+        jobs[key]={'state':'queued','progress':0,'stage':'処理待ち','upload':token,'signature':signature}
     executor.submit(run_job,key,item,anchors,mode,reference,quality)
     return jsonify(job=key)
 

@@ -207,7 +207,65 @@ def find_cycle(source,boxes,progress,hint=None,quality='fast'):
     return first,last,fps,count
 
 
-def build_cycle(source,boxes,progress,hint,quality):
+def restore_camera_frames(source,boxes,samples,first,last,fps):
+    """Fill the gaps between AI masks using the real intervening photographs.
+
+    Pose inference remains at 15fps, while the extracted foreground retains
+    up to 30 real camera frames per second before 60fps interpolation.
+    """
+    keys=[i for i in sorted(samples) if first<=i<=last]
+    target_count=max(2,round((last-first)*min(fps,30)/fps)+1)
+    wanted=set(np.round(np.linspace(first,last,target_count)).astype(int))
+    wanted.update(keys)
+    result={i:samples[i] for i in keys}
+    flow=cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+    grid_x,grid_y=np.meshgrid(np.arange(256,dtype=np.float32),np.arange(256,dtype=np.float32))
+    gray_cache={i:cv2.resize(cv2.cvtColor(samples[i][0],cv2.COLOR_BGR2GRAY),(256,256)) for i in keys}
+    mask_cache={i:cv2.resize(samples[i][1],(256,256),interpolation=cv2.INTER_AREA) for i in keys}
+    cap=cv2.VideoCapture(str(source));cap.set(cv2.CAP_PROP_POS_FRAMES,first)
+    try:
+        for index in range(first,last+1):
+            ok,frame=cap.read()
+            if not ok:break
+            if index not in wanted or index in result:continue
+            position=np.searchsorted(keys,index)
+            if position==0 or position==len(keys):continue
+            before,after=keys[position-1],keys[position]
+            if (after-before)/fps>.20:continue
+            fraction=(index-before)/(after-before)
+            photo=region(frame,boxes[index]) if boxes is not None else cv2.resize(frame,(512,512))
+            gray=cv2.resize(cv2.cvtColor(photo,cv2.COLOR_BGR2GRAY),(256,256))
+            masks=[];errors=[]
+            for key in (before,after):
+                motion=flow.calc(gray,gray_cache[key],None)
+                map_x=grid_x+motion[:,:,0];map_y=grid_y+motion[:,:,1]
+                mask=cv2.remap(mask_cache[key],map_x,map_y,cv2.INTER_LINEAR)
+                aligned=cv2.remap(gray_cache[key],map_x,map_y,cv2.INTER_LINEAR)
+                foreground=mask>128
+                error=float(np.mean(cv2.absdiff(gray,aligned)[foreground])) if foreground.any() else 255.
+                masks.append(mask);errors.append(error)
+            # A whole silhouette from the better aligned neighbour is safer
+            # than averaging two conflicting arms or legs into ghosts.
+            primary=int(errors[1]+(1-fraction)*8<errors[0]+fraction*8)
+            best=masks[primary];other=masks[1-primary]
+            foreground=best>128;other_foreground=other>128
+            agreement=np.count_nonzero(foreground&other_foreground)/max(1,np.count_nonzero(foreground|other_foreground))
+            if errors[primary]>24 or agreement<.52:
+                # An unreliable propagated mask is more distracting than a
+                # normal motion-interpolated frame. Omit that photograph.
+                continue
+            mixed=cv2.addWeighted(best,.8,other,.2,0)
+            mask=np.where((best>32)&(other>32),mixed,best).astype(np.uint8)
+            alpha=cv2.resize(mask,(512,512),interpolation=cv2.INTER_LINEAR)
+            a,b=samples[before],samples[after]
+            geometry=[a[j]*(1-fraction)+b[j]*fraction for j in range(2,6)]
+            result[index]=(photo,alpha,*geometry)
+    finally:cap.release()
+    indices=sorted(result)
+    return indices,[result[i] for i in indices]
+
+
+def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
     """Find and extract a gait cycle in one inference pass."""
     if hint is None:
         first,last,fps,count=find_cycle(source,boxes,progress,hint,quality)
@@ -218,7 +276,7 @@ def build_cycle(source,boxes,progress,hint,quality):
     start=max(0,hint-round(radius*fps));end=min(count,hint+round(radius*fps)+1)
     # 60fps output uses interpolation; pose estimation need not run 60 times
     # per second. Reusing masks avoids a second expensive inference pass.
-    sample_rate=min(fps,15 if quality=='fast' else 30)
+    sample_rate=min(fps,15)
     sample_count=max(2,round((end-start)*sample_rate/fps))
     indices=set(np.round(np.linspace(start,end-1,sample_count)).astype(int))
     poses=[None]*count;samples={}
@@ -252,6 +310,9 @@ def build_cycle(source,boxes,progress,hint,quality):
         raise RuntimeError('横から映っている場面で選手を選び直してください。') from exc
     sample_indices=[i for i in sorted(samples) if first<=i<=last]
     cached=[samples[i] for i in sample_indices]
+    if quality=='smooth' and restore_frames:
+        progress(40)
+        sample_indices,cached=restore_camera_frames(source,boxes,samples,first,last,fps)
     cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60,cached,sample_indices)
     return first,last,fps,count,cycle,speed
 
