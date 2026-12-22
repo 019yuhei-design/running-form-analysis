@@ -204,6 +204,15 @@ def analyze():
                     raise ValueError()
             except ValueError:
                 raise ValueError("開始位置を選び直してください。")
+            end_text=request.form.get(f"end{i}","").strip()
+            end=None
+            if end_text:
+                try:
+                    end=float(end_text)
+                    if not start<end<=start+30.001:
+                        raise ValueError()
+                except ValueError:
+                    raise ValueError("トリミングの開始・終了位置を30秒以内で選び直してください。")
             height_text=request.form.get(f"height{i}","").strip()
             if height_text:
                 try:
@@ -235,7 +244,9 @@ def analyze():
                         timeout=max(.01,deadline-time.monotonic()),check=True)
                     src=normalized
                 metrics = analysis.analyze_video(src,tmp,None,start,request.form.get(f"condition{i}"),deadline,
-                                                 request.form.get("mode")!="detail")
+                                                 request.form.get("mode")!="detail",end=end)
+                if end is not None:
+                    row.update(trim_start=round(start,2),trim_end=round(end,2))
                 subprocess.run([shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe(),
                     "-loglevel","error","-i",tmp,"-c:v","libx264","-preset","ultrafast","-threads","1",
                     "-pix_fmt","yuv420p","-movflags","+faststart","-an",str(final)],
