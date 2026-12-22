@@ -1331,7 +1331,7 @@ def track_frame(runs,poses,frame,t,group):
         runs.append(run)
 
 
-def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
+def analyze_video(path, outpath, point, start, condition, deadline, fast=True, end=None):
     cap = cv2.VideoCapture(path)
     out = None
     group = point is None
@@ -1341,9 +1341,15 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
         w,h = [int(cap.get(i)) for i in (3,4)]
         if not 1<=fps<=240 or min(w,h)<16 or w*h>9000000:
             raise ValueError("動画を読み込めません。MP4で再試行してください。")
-        duration = cap.get(cv2.CAP_PROP_FRAME_COUNT)/fps-start
+        total_frames=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        start_frame=math.ceil(start*fps-1e-6)
+        end_frame=min(total_frames,math.ceil(end*fps-1e-6)) if end is not None else total_frames
+        if end is not None and (end>total_frames/fps+.25 or end_frame<=start_frame):
+            raise ValueError("動画の長さに合わせてトリミング位置を選び直してください。")
+        frame_limit=end_frame-start_frame
+        duration=frame_limit/fps if total_frames>0 else 0
         short_clip = 0<duration<=2.5
-        cap.set(cv2.CAP_PROP_POS_MSEC,start*1000)
+        cap.set(cv2.CAP_PROP_POS_FRAMES,start_frame)
         # Preserve 30 fps normally and up to 60 fps in short clips, where a
         # single missed contact can remove the only usable step.
         step = max(1,math.ceil(fps/(60.1 if short_clip else 30.1))) if fast else 1
@@ -1363,10 +1369,10 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
         camera_segment = 0
         with vision.PoseLandmarker.create_from_options(opts) as detector:
             i = 0
-            while cap.grab():
+            while (end is None or i<frame_limit) and cap.grab():
                 if time.monotonic()>deadline:
                     raise TimeoutError()
-                if i>=fps*30:
+                if end is None and i>=fps*30:
                     raise ValueError("選択位置から30秒以内に切り取ってください。")
                 i += 1
                 if (i-1)%step:
@@ -1472,7 +1478,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
             tracks.append(({round(t*hz):xy for t,xy in zip(run.times,run.joints)},color))
         cap.release()
         cap = cv2.VideoCapture(path)
-        cap.set(cv2.CAP_PROP_POS_MSEC,start*1000)
+        cap.set(cv2.CAP_PROP_POS_FRAMES,start_frame)
         for k in range((count-1)*step+1):
             if time.monotonic()>deadline:
                 raise TimeoutError()

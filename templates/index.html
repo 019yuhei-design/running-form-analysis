@@ -51,6 +51,7 @@ h1 span{color:#51eac3}
 .hero-cta{display:inline-block;text-decoration:none;color:#072d26;background:#51eac3;font-weight:800;padding:13px 22px;border-radius:10px;margin:14px 0 0}
 .hero-cta.compare-link{background:#153047;color:#a9f7e2;border:1px solid #51eac3}
 .mode-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}.mode-buttons button{min-height:58px;background:#edf4f7;color:#132c44;padding:8px;font-size:14px;border:2px solid transparent}.mode-buttons button[aria-pressed=true]{border-color:#00765e;background:#d8f9ed;color:#004b3b}
+.trim-panel{background:#eef5f8;padding:12px;border-radius:12px;margin:14px 0}.trim-panel video{border-radius:8px;max-height:240px;background:#0a192b;cursor:auto}.trim-label{display:flex;justify-content:space-between;align-items:center;gap:8px}.trim-label output{color:#00765e;font-variant-numeric:tabular-nums}.trim-tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.trim-tools button{flex:1;font-size:14px;white-space:normal}.trim-duration{font-weight:700;color:#00765e}.trim-panel input[type=range]{min-height:38px}
 .example-section{margin:28px 0;padding:0;background:transparent;border-radius:0;overflow:visible}
 .example-section h2{font-size:24px}.example-section>p{color:#b6cedd;font-size:14px}
 .examples-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -99,7 +100,7 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <div id="second-file-box" hidden><label for="second-video">比較する選手の動画（1人目）</label><input id="second-video" type="file" accept="video/*" disabled>
 <label for="third-video">比較する選手の動画（2人目・任意）</label><input id="third-video" type="file" accept="video/*" disabled>
 <label for="fourth-video">比較する選手の動画（3人目・任意）</label><input id="fourth-video" type="file" accept="video/*" disabled></div>
-<p class="note">動画を選ぶ → 全員を分析 → 自分の番号を選ぶ<br>最大30秒・4本・送信時合計120MB</p>
+<p class="note">動画を選ぶ → 解析する場面を切り取る → 全員を分析<br>1本につき解析区間30秒以内・4本・送信時合計120MB</p>
 <p class="note">比較モードでは自分と最大3人の選手の違いが分かります。</p>
 
 <div id="clips"></div>
@@ -107,10 +108,17 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <h3></h3>
 <label>分析したい人の身長（cm）<input class="height-before" type="number" min="100" max="230" step="0.1" inputmode="decimal" placeholder="例 165（任意）" style="width:100%;padding:9px;border:1px solid #c9d6df;border-radius:12px"></label>
 <p class="note">身長を入力するとストライドの距離を補正できます。</p>
-<details><summary>設定を変更（開始位置・区間）</summary>
-<video playsinline muted preload="auto"></video>
-<div class="note">開始位置　<output>0.0</output> 秒</div>
-<input type="range" min="0" step=".01" value="0" aria-label="開始位置">
+<div class="trim-panel">
+<h3>動画をトリミング</h3>
+<video playsinline muted controls preload="metadata"></video>
+<label class="trim-label">開始位置 <output class="trim-start-time">0.00秒</output></label>
+<input class="trim-start" type="range" min="0" step=".01" value="0" aria-label="開始位置" disabled>
+<label class="trim-label">終了位置 <output class="trim-end-time">—</output></label>
+<input class="trim-end" type="range" min="0" step=".01" value="0" aria-label="終了位置" disabled>
+<p class="trim-duration" role="status">動画を読み込み中…</p>
+<div class="trim-tools"><button class="trim-preview" type="button" disabled>選んだ区間を再生</button><button class="trim-reset" type="button" disabled>最初に戻す</button></div>
+</div>
+<details><summary>設定を変更（撮影区間）</summary>
 <label>撮影した区間
 <select class="condition"><option value="">指定なし（全員の特徴）</option><option value="accel">真横から・加速中</option><option value="side">真横から・一定の速さ</option><option value="other">その他（骨格表示のみ）</option></select></label>
 </details></article></template>
@@ -154,7 +162,7 @@ targetFiles.forEach(input=>input.addEventListener('change',()=>files.onchange())
 let urls=[]
 files.onchange=()=>{
  const previous=new Map([...clips.querySelectorAll('article')].map(article=>[
-   article.dataset.fileKey,{height:article.querySelector('.height-before').value,condition:article.querySelector('.condition').value,start:article.querySelector('input[type=range]').value}]))
+   article.dataset.fileKey,{height:article.querySelector('.height-before').value,condition:article.querySelector('.condition').value,start:article.querySelector('.trim-start').value,end:article.querySelector('.trim-end').value}]))
  urls.forEach(url=>URL.revokeObjectURL(url))
  urls=[]
  clips.replaceChildren()
@@ -166,7 +174,9 @@ files.onchange=()=>{
  list.forEach((file,n)=>{
    const node=document.querySelector('template').content.cloneNode(true)
    const get=s=>node.querySelector(s)
-   const v=get('video'),slider=get('input[type=range]'),clock=get('output')
+   const v=get('video'),slider=get('.trim-start'),end=get('.trim-end')
+   const play=get('.trim-preview'),reset=get('.trim-reset'),durationText=get('.trim-duration')
+   const startClock=get('.trim-start-time'),endClock=get('.trim-end-time')
    const target=kind.value==='two'&&(n>=1||!files.files.length)
    const key=[n,file.name,file.size,file.lastModified].join(':')
    get('article').dataset.fileKey=key
@@ -174,10 +184,42 @@ files.onchange=()=>{
    get('h3').textContent=(kind.value==='two'?(target?'目標の選手 · ':'自分 · '):'')+file.name
    get('select').name='condition'+n
    slider.name='start'+n
+   end.name='end'+n
    get('.height-before').name='height'+n
    if(saved){get('.height-before').value=saved.height;get('select').value=saved.condition}
-   v.onloadedmetadata=()=>{slider.max=Math.max(0,v.duration-.05);if(saved){slider.value=saved.start;slider.oninput()}}
-   slider.oninput=()=>{clock.value=(+slider.value).toFixed(2);v.currentTime=+slider.value}
+   let previewing=false,clipDuration=0,minLength=.1
+   function display(){
+     startClock.value=(+slider.value).toFixed(2)+'秒'
+     endClock.value=(+end.value).toFixed(2)+'秒'
+     durationText.textContent='解析する長さ '+(+end.value-+slider.value).toFixed(2)+'秒'
+   }
+   function seek(time){previewing=false;v.pause();v.currentTime=Math.min(time,Math.max(0,v.duration-.01))}
+   function change(fromStart){
+     if(fromStart){
+       end.value=Math.max(+slider.value+minLength,Math.min(+end.value,+slider.value+30))
+     }else{
+       slider.value=Math.min(+end.value-minLength,Math.max(+slider.value,+end.value-30))
+     }
+     display();seek(fromStart?+slider.value:+end.value)
+   }
+   slider.oninput=()=>change(true)
+   end.oninput=()=>change(false)
+   v.onloadedmetadata=()=>{
+     if(!Number.isFinite(v.duration)||v.duration<=0){durationText.textContent='動画の長さを取得できません。';return}
+     clipDuration=Math.floor(v.duration*100)/100
+     if(clipDuration<.01){durationText.textContent='動画が短すぎます。';return}
+     minLength=Math.min(.1,clipDuration)
+     slider.max=Math.min(3600,Math.max(0,clipDuration-minLength))
+     end.min=minLength;end.max=Math.min(3630,clipDuration)
+     slider.value=saved?.start||0
+     end.value=Number(saved?.end)>Number(slider.value)?Math.min(+saved.end,+slider.value+30):Math.min(clipDuration,+slider.value+30)
+     slider.disabled=end.disabled=play.disabled=reset.disabled=false
+     change(true)
+   }
+   v.onerror=()=>{durationText.textContent='端末で動画を再生できません。元の動画で解析します。'}
+   v.addEventListener('timeupdate',()=>{if(previewing&&v.currentTime>=+end.value){previewing=false;v.pause();v.currentTime=+slider.value}})
+   play.onclick=()=>{v.currentTime=+slider.value;previewing=true;v.play().catch(()=>{previewing=false;durationText.textContent='動画の再生ボタンを押してください。'})}
+   reset.onclick=()=>{slider.value=0;end.value=Math.min(30,clipDuration);change(true)}
    v.src=URL.createObjectURL(file)
    urls.push(v.src)
    clips.append(node)
