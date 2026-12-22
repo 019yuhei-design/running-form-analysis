@@ -19,6 +19,8 @@
 </style>
 <h2>選手比較</h2>
 <p>自分と目標の選手の走りを比べよう。</p>
+<p id="compare-empty" hidden>比較する走者が2人必要です。<a href="/#analyze-form">別々の動画を選んで比較する</a></p>
+<div id="compare-controls">
 <div class="compare-fields">
   <div class="compare-person">
     <b>自分</b>
@@ -39,6 +41,7 @@
 </div>
 <p class="compare-help">同じ距離・計時方法の持ちタイムを入力。フォームは同じ走行局面を選んで比較してください。</p>
 <div id="compare-output" aria-live="polite"></div>
+</div>
 </section>
 <script>
 document.addEventListener('DOMContentLoaded',()=>{
@@ -48,14 +51,15 @@ document.addEventListener('DOMContentLoaded',()=>{
  document.querySelectorAll('.result-card .video-box').forEach((box,clip)=>{
    box.querySelectorAll('.run').forEach((run,index)=>{
      const form=run.querySelector('.save')
-     if(form)runners.push({run,form,box,index,label:'動画'+(clip+1)+'・'+run.dataset.runNumber+'番'})
+     runners.push({run,form,box,index,clip,label:'動画'+(clip+1)+'・'+run.dataset.runNumber+'番'})
    })
  })
- if(runners.length<2)return
  panel.hidden=false
+ if(runners.length<2){get('empty').hidden=false;get('controls').hidden=true;return}
  const own=get('self'),peer=get('peer'),out=get('output')
  for(const select of [own,peer])runners.forEach((r,i)=>select.add(new Option(r.label,String(i))))
- peer.value='1'
+ const nextClip=runners.findIndex(r=>r.clip!==runners[0].clip)
+ peer.value=String(nextClip>=0?nextClip:1)
  const element=(tag,text,cls)=>{
    const node=document.createElement(tag)
    if(text)node.textContent=text
@@ -66,14 +70,17 @@ document.addEventListener('DOMContentLoaded',()=>{
  const format=(value,unit,digits=1)=>value===null?'測定保留':value.toFixed(digits)+unit
  function measure(r){
    const form=r.form,run=r.run
-   const left=positive(form.dataset.left),right=positive(form.dataset.right)
-   const ml=form.querySelector('.measured-left'),mr=form.querySelector('.measured-right')
+   const left=positive(run.dataset.left),right=positive(run.dataset.right)
+   const ml=form?.querySelector('.measured-left'),mr=form?.querySelector('.measured-right')
    const measured=ml&&mr&&ml.checkValidity()&&mr.checkValidity()&&positive(ml.value)&&positive(mr.value)
    const stride=measured?(Number(ml.value)+Number(mr.value))/2:left&&right?(left+right)/2:null
    const count=positive(run.dataset.stepCount),seconds=positive(run.dataset.stepSeconds)
    const pitch=count&&seconds?count/seconds:null
-   return {stride,pitch,measured:!!measured,uncertain:form.dataset.strideUncertain==='true',
-           posture:form.dataset.posture,
+   return {stride,pitch,left:positive(ml?.value)&&ml.checkValidity()?Number(ml.value):left,
+           right:positive(mr?.value)&&mr.checkValidity()?Number(mr.value):right,
+           leftMeasured:!!(positive(ml?.value)&&ml.checkValidity()),rightMeasured:!!(positive(mr?.value)&&mr.checkValidity()),
+           measured:!!measured,uncertain:run.dataset.strideUncertain==='true',
+           posture:run.dataset.posture,
            training:[...run.querySelectorAll('.training-card')].filter(card=>card.querySelector('.training-evidence'))}
  }
  function update(){
@@ -97,6 +104,9 @@ document.addEventListener('DOMContentLoaded',()=>{
    }
    const strideText=m=>format(m.stride,'m',2)+(m.stride===null?'':m.measured?'（実測入力）':m.uncertain?'（低信頼の参考値）':'（AI参考）')
    row('1歩の平均',strideText(a),strideText(b))
+   const directionalText=(m,key)=>format(m[key],'m',2)+(m[key]===null?'':m[key+'Measured']?'（実測）':'（参考）')
+   row('左足→右足',directionalText(a,'left'),directionalText(b,'left'))
+   row('右足→左足',directionalText(a,'right'),directionalText(b,'right'))
    row('ピッチ（脚の切り替え回数/秒）',format(a.pitch,'回'),format(b.pitch,'回'))
    row('上体の姿勢',a.posture||'測定保留',b.posture||'測定保留')
    table.append(body);out.append(table)

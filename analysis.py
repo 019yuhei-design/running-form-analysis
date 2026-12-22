@@ -227,6 +227,7 @@ class Run:
         self.instant_gaps = []
         self.forward_samples = []
         self.height_samples = []
+        self.view_projections = []
         self.arm_samples = []
         self.arm_times = []
         self.knee_times = []
@@ -288,11 +289,15 @@ class Run:
             stride = stance_stride(self.foot_samples,hz)
             method = "接地中の脚の動き"
         # Prefer sufficiently clear side-on frames; do not pick values merely for being larger.
-        clear=[p[4]<.48 and p[2]>=30 for p in self.positions]
+        projections=self.view_projections
+        clear=[p[4]<(.68 if projections else .48) and p[2]>=30 and (
+            not projections or (projections[i] is not None and projections[i]>=.87))
+            for i,p in enumerate(self.positions)]
         clear_feet=[f if ok else None for f,ok in zip(self.foot_samples,clear)]
         clear_metric=[p if ok else None for p,ok in zip(self.metric_positions,clear)]
         # A useful side-on section can exist even when the rest of the clip is oblique.
-        side_reference=integrated_contact_distances(clear_feet,clear_metric,hz) if condition!="other" else {}
+        side_reference=integrated_contact_distances(clear_feet,clear_metric,hz,
+                                                    min_intervals=1 if projections else 2) if condition!="other" else {}
         overall=integrated_contact_distances(self.foot_samples,self.metric_positions,hz) if side_view else {}
         if len(side_reference)==2:
             directional=dict(side_reference)
@@ -321,14 +326,22 @@ class Run:
                     direction_method[key]="3D骨格の参考推定"
         # ground_samples already exclude frames where the runner is not side-on.
         ground_events=ground_contact_events(self.ground_samples,self.metric_positions,hz) if condition!="other" else []
-        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz,ground_events)
+        contacts=confirmed_contact_distances(self.ground_samples,self.metric_positions,hz,ground_events,
+                                             projections if projections else None)
         # A short observed interval fills a missing direction; it cannot replace
         # an existing estimate based on several intervals in a longer run.
-        contacts={key:measurement for key,measurement in contacts.items()
-                  if measurement["count"]>=2 or key not in directional}
+        if projections:
+            # A genuinely side-on landing interval takes precedence over estimates
+            # built from oblique views or approximate ankle transitions.
+            directional={} if contacts else dict(side_reference)
+            direction_method={key:"真横に近い区間の着地候補の概算" for key in directional}
+            stride=None
+        else:
+            contacts={key:measurement for key,measurement in contacts.items()
+                      if measurement["count"]>=2 or key not in directional}
         for key,measurement in contacts.items():
             directional[key]=measurement["value"]
-            direction_method[key]="接地した足先の移動距離"
+            direction_method[key]="真横に近い区間の接地距離" if projections else "接地した足先の移動距離"
         stride_disagreement = directional_disagreement(directional)
         if stride_disagreement and len(contacts)<2:
             # Incompatible estimates from different methods cannot establish a
@@ -346,6 +359,8 @@ class Run:
             gap,t=min(self.instant_gaps,key=lambda item:abs(item[0]-target))
             instant["either"]=dict(value=round(float(gap),1),time=round(float(t),2))
         reason = stride_reason(self.foot_samples,self.world_foot_samples,hz,side_view,directional)
+        if projections and not directional and hz>=12:
+            reason="真横に近い場面で左右の着地を連続して確認できませんでした。"
         stride_uncertain = stride_disagreement or bool(directional and (
             len(contacts)<2 or any(value["count"]<2 for value in contacts.values())))
         posture = posture_feedback(self.forward_samples, side_view, condition)
@@ -900,7 +915,22 @@ def ground_contact_events(feet,positions,hz):
         events.append((previous[0],side,i-1,q[4],float(np.sign(current[7]))))
     return events
 
-def confirmed_contact_distances(feet,positions,hz,events=None):
+def side_projection(world,pose):
+    """Estimate the horizontal component of travel from the body's lateral axis."""
+    if world is None or len(world)<33 or min(pose[i].visibility for i in (11,12,23,24))<.5:
+        return None
+    points=np.asarray([(p.x,p.z) for p in world],float)
+    axes=points[[12,24]]-points[[11,23]]
+    norms=np.linalg.norm(axes,axis=1)
+    if not np.isfinite(axes).all() or min(norms)<.08:
+        return None
+    projections=np.abs(axes[:,1])/norms
+    if abs(projections[0]-projections[1])>.25:
+        return None
+    return float(np.min(projections))
+
+
+def confirmed_contact_distances(feet,positions,hz,events=None,projections=None):
     """Measure between consecutive planted feet in camera-stabilized coordinates."""
     if events is None:
         events=ground_contact_events(feet,positions,hz)
@@ -918,13 +948,21 @@ def confirmed_contact_distances(feet,positions,hz,events=None):
         scales=[p[2] for p in samples]
         if max(scales)>1.35*min(scales):
             continue
+        projection=1.
+        if projections is not None:
+            views=[value for value in projections[i:j+1] if value is not None]
+            if len(views)<.8*len(samples) or min(views)<.75:
+                continue
+            projection=float(np.median(views))
+            if projection<.90:
+                continue
         pelvis=sum((q[1]-p[1])*(p[2]+q[2])/2 for p,q in zip(samples,samples[1:]))
         if pelvis*direction<=.15:
             continue
         start,end=feet[i],feet[j]
-        length=direction*(pelvis+end[1+2*next_side]*end[5]-start[1+2*side]*start[5])
+        length=direction*(pelvis+end[1+2*next_side]*end[5]-start[1+2*side]*start[5])/projection
         if .25<=length<=3 and length/(t1-t0)<=MAX_STEP_SPEED:
-            lengths[side].append((length,t0,t1))
+            lengths[side].append((length,t0,t1,projection))
 
     result={}
     for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
@@ -944,10 +982,12 @@ def confirmed_contact_distances(feet,positions,hz,events=None):
             continue
         representative=min(stable,key=lambda value:abs(value[0]-median))
         result[key]=dict(value=round(median,2),count=len(stable),start=round(representative[1],2),end=round(representative[2],2),low=round(low,2),high=round(high,2))
+        if projections is not None:
+            result[key]["view_angle"]=round(math.degrees(math.acos(np.clip(representative[3],0,1))))
     return result
 
 
-def integrated_contact_distances(feet,positions,hz):
+def integrated_contact_distances(feet,positions,hz,min_intervals=2):
     """Integrate corrected pelvis displacement and add each landing-foot offset."""
     if hz<12:
         return {}
@@ -1000,10 +1040,10 @@ def integrated_contact_distances(feet,positions,hz):
     result={}
     for side,key in [(0,"left_to_right"),(1,"right_to_left")]:
         lengths=values[side]
-        if len(lengths)>=2:
+        if len(lengths)>=min_intervals:
             median=float(np.median(lengths))
             stable=[v for v in lengths if abs(v-median)<=.35*median]
-            if len(stable)>=2:
+            if len(stable)>=min_intervals:
                 result[key]=round(float(np.median(stable)),1)
     return result
 
@@ -1359,13 +1399,14 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                 for run in runs:
                     if not run.times or run.times[-1]!=count*step/fps:
                         continue
-                    sample = foot_sample = world_sample = ground_sample = None
+                    sample = foot_sample = world_sample = ground_sample = projection = None
                     if len(worlds)==len(poses) and poses:
                         xy = run.joints[-1].astype(float)
                         pos = xy[[11,12,23,24]].mean(axis=0)
                         index = min(range(len(poses)),key=lambda j:np.linalg.norm(
                             pos-np.mean([(poses[j][k].x*shape[0],poses[j][k].y*shape[1]) for k in (11,12,23,24)],axis=0)))
                         world=worlds[index]
+                        projection=side_projection(world,poses[index])
                         height_estimate=model_height_sample(world,poses[index])
                         if height_estimate is not None:
                             run.height_samples.append(height_estimate)
@@ -1396,6 +1437,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True):
                     run.foot_samples.append(foot_sample)
                     run.ground_samples.append(ground_sample)
                     run.world_foot_samples.append(world_sample)
+                    run.view_projections.append(projection)
                 count += 1
 
                 if not group and runs[0].tracker.lost:

@@ -81,7 +81,15 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 </figure></div>
 <form id="analyze-form" action="/analyze" method="POST" enctype="multipart/form-data">
 <h2>動画で走りを分析する</h2>
+<label for="analysis-kind">何をする？</label>
+<select id="analysis-kind" name="analysis_kind" style="width:100%">
+<option value="analysis">通常のフォーム分析</option>
+<option value="same">選手比較・同じ動画から2人</option>
+<option value="two">選手比較・別々の動画から2人</option>
+</select>
+<label id="first-file-label" for="videos">動画を選ぶ</label>
 <input id="videos" name="videos" type="file" accept="video/*" multiple required>
+<div id="second-file-box" hidden><label for="second-video">目標の選手の動画</label><input id="second-video" type="file" accept="video/*" disabled></div>
 <p class="note">動画を選ぶ → 全員を分析 → 自分の番号を選ぶ<br>最大30秒・4本・送信時合計120MB</p>
 <p class="note">選手比較もできます。2人が映った動画、またはそれぞれの動画を一度に選んでください。</p>
 
@@ -117,25 +125,46 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <script>
 const form=document.querySelector('form[action="/analyze"]'), files=document.querySelector('#videos'),
 clips=document.querySelector('#clips'), statusBox=document.querySelector('#state'), btn=form.querySelector('[type=submit]')
+const kind=document.querySelector('#analysis-kind'),second=document.querySelector('#second-video')
+const chosenFiles=()=>[...files.files,...(kind.value==='two'?second.files:[])]
+kind.addEventListener('change',()=>{
+  const two=kind.value==='two'
+  files.multiple=kind.value==='analysis'
+  if(!files.multiple&&files.files.length>1)files.value=''
+  if(!two)second.value=''
+  second.disabled=!two;second.required=two
+  document.querySelector('#second-file-box').hidden=!two
+  document.querySelector('#first-file-label').textContent=two?'自分の動画':'動画を選ぶ'
+  btn.textContent=kind.value==='analysis'?'全員を分析する':'分析して比較する'
+  files.onchange()
+})
+second.addEventListener('change',()=>files.onchange())
 let urls=[]
 files.onchange=()=>{
+ const previous=new Map([...clips.querySelectorAll('article')].map(article=>[
+   article.dataset.fileKey,{height:article.querySelector('.height-before').value,condition:article.querySelector('.condition').value,start:article.querySelector('input[type=range]').value}]))
  urls.forEach(url=>URL.revokeObjectURL(url))
  urls=[]
  clips.replaceChildren()
  statusBox.textContent=''
- const list=Array.from(files.files)
+ const list=chosenFiles()
  files.setCustomValidity(list.length>4||list.reduce((n,f)=>n+f.size,0)>500*1024*1024?'4本、合計500MB以内で選び直してください。':'')
- document.querySelector('#actions').hidden=!files.reportValidity()||!list.length
+ document.querySelector('#actions').hidden=!files.validity.valid||(kind.value==='two'&&!second.files.length)
  if(!files.validity.valid)return
  list.forEach((file,n)=>{
    const node=document.querySelector('template').content.cloneNode(true)
    const get=s=>node.querySelector(s)
    const v=get('video'),slider=get('input[type=range]'),clock=get('output')
-   get('h3').textContent=file.name
+   const target=kind.value==='two'&&(n===1||!files.files.length)
+   const key=[target?1:n,file.name,file.size,file.lastModified].join(':')
+   get('article').dataset.fileKey=key
+   const saved=previous.get(key)
+   get('h3').textContent=(kind.value==='two'?(target?'目標の選手 · ':'自分 · '):'')+file.name
    get('select').name='condition'+n
    slider.name='start'+n
    get('.height-before').name='height'+n
-   v.onloadedmetadata=()=>{slider.max=Math.max(0,v.duration-.05)}
+   if(saved){get('.height-before').value=saved.height;get('select').value=saved.condition}
+   v.onloadedmetadata=()=>{slider.max=Math.max(0,v.duration-.05);if(saved){slider.value=saved.start;slider.oninput()}}
    slider.oninput=()=>{clock.value=(+slider.value).toFixed(2);v.currentTime=+slider.value}
    v.src=URL.createObjectURL(file)
    urls.push(v.src)
@@ -198,8 +227,8 @@ form.onsubmit=async e=>{
  e.preventDefault()
  if(btn.disabled)return
  btn.disabled=true
- const body=new FormData(form),originals=Array.from(files.files)
- files.disabled=true
+ const body=new FormData(form),originals=chosenFiles()
+ files.disabled=true;second.disabled=true;kind.disabled=true
  let t=0
  let stage='動画の準備中… '
  const tick=()=>statusBox.textContent=stage+t+++'秒'
@@ -217,7 +246,7 @@ form.onsubmit=async e=>{
      if(item.fps)body.set('compact_fps'+i,item.fps)
    }
    if(selected.reduce((sum,item)=>sum+item.file.size,0)>120*1024*1024){
-     clearInterval(timer);files.disabled=btn.disabled=false
+     clearInterval(timer);files.disabled=btn.disabled=kind.disabled=false;second.disabled=kind.value!=='two'
      statusBox.textContent='送信時120MBを超えています。短い動画を選んでください。';return
    }
    stage='全員の走りを分析中… '
@@ -228,7 +257,7 @@ form.onsubmit=async e=>{
    urls.forEach(url=>URL.revokeObjectURL(url))
    document.open();document.write(page);document.close()
  }catch{
-   clearInterval(timer);files.disabled=btn.disabled=false
+   clearInterval(timer);files.disabled=btn.disabled=kind.disabled=false;second.disabled=kind.value!=='two'
    statusBox.textContent='送信できませんでした。通信環境や動画サイズを確認して再試行してください。'
  }
 }
