@@ -53,7 +53,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  document.querySelectorAll('.result-card .video-box').forEach((box,clip)=>{
    box.querySelectorAll('.run').forEach((run,index)=>{
      const form=run.querySelector('.save')
-     runners.push({run,form,box,index,clip,label:'動画'+(clip+1)+'・'+run.dataset.runNumber+'番'})
+     runners.push({run,form,box,index,clip,label:box.dataset.selection?'選択した'+box.dataset.selection+'人目':'動画'+(clip+1)+'・'+run.dataset.runNumber+'番'})
    })
  })
  panel.hidden=false

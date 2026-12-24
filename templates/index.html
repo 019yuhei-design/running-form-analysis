@@ -101,7 +101,7 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <label for="third-video">比較する選手の動画（2人目・任意）</label><input id="third-video" type="file" accept="video/*" disabled>
 <label for="fourth-video">比較する選手の動画（3人目・任意）</label><input id="fourth-video" type="file" accept="video/*" disabled></div>
 <p class="note">動画を選ぶ → 解析する場面を切り取る → 全員を分析<br>1本につき解析区間30秒以内・4本・送信時合計120MB</p>
-<p class="note">比較モードでは自分と最大3人の選手の違いが分かります。</p>
+<p class="note">同じ動画で比較する場合は、開始場面で自分と相手の胸を順にタップ。別々の動画なら1人ずつ選べます。</p>
 
 <div id="clips"></div>
 <template><article>
@@ -190,7 +190,14 @@ files.onchange=()=>{
    zoom.name='zoom'+n
    let pickingZoom=false,pickingTarget=false
    zoomSelect.onclick=()=>{if(!v.videoWidth)return;v.pause();v.controls=false;pickingZoom=true;pickingTarget=false;zoomStatus.textContent='映像内で、追跡したい選手が走る範囲の中央をタップしてください。'}
-   targetSelect.onclick=()=>{if(!v.videoWidth)return;v.pause();v.currentTime=+slider.value;v.controls=false;pickingTarget=true;pickingZoom=false;zoomStatus.textContent='開始場面の追跡したい選手の胸付近をタップしてください。'}
+   const comparing=kind.value==='same'
+   if(comparing)targetSelect.textContent='比較する選手を選ぶ（2〜4人）'
+   targetSelect.onclick=()=>{
+     if(!v.videoWidth)return
+     v.pause();v.currentTime=+slider.value;v.controls=false;pickingTarget=true;pickingZoom=false
+     if(comparing)targetPoint.value=''
+     zoomStatus.textContent=comparing?'開始場面で自分の胸、次に相手の胸をタップ。最大4人まで選べます。':'開始場面の追跡したい選手の胸付近をタップしてください。'
+   }
    v.addEventListener('click',event=>{
      if(!pickingZoom&&!pickingTarget)return
      const rect=v.getBoundingClientRect(),scale=Math.min(rect.width/v.videoWidth,rect.height/v.videoHeight)
@@ -200,6 +207,14 @@ files.onchange=()=>{
      if(x<0||x>1||y<0||y>1)return
      const position=x.toFixed(4)+','+y.toFixed(4)
      if(pickingTarget){
+       if(comparing){
+         const selected=targetPoint.value?targetPoint.value.split(';'):[]
+         if(selected.some(p=>{const [px,py]=p.split(',').map(Number);return Math.hypot(x-px,y-py)<.025}))return
+         selected.push(position);targetPoint.value=selected.join(';');zoom.value=''
+         zoomStatus.textContent=selected.length+'人を選択。'+(selected.length===1?'次は比較相手をタップ。':'このまま分析できます。')
+         if(selected.length<4)return
+         pickingTarget=false;v.controls=true;return
+       }
        targetPoint.value=position;zoom.value=''
        zoomStatus.textContent='選手を指定しました。この選手を1番として分析します。'
      }else{
@@ -221,6 +236,7 @@ files.onchange=()=>{
    end.name='end'+n
    get('.height-before').name='height'+n
    if(saved){get('.height-before').value=saved.height;get('select').value=saved.condition;get('.distance-mode').checked=!!saved.distant;zoom.value=saved.zoom||'';targetPoint.value=saved.target||'';if(targetPoint.value)zoomStatus.textContent='選手を指定済みです。';else if(zoom.value)zoomStatus.textContent='拡大範囲を設定済みです。'}
+   if(!comparing&&targetPoint.value.includes(';'))targetPoint.value=''
    let previewing=false,clipDuration=0,minLength=.1
    function display(){
      startClock.value=(+slider.value).toFixed(2)+'秒'
@@ -253,7 +269,7 @@ files.onchange=()=>{
    v.onerror=()=>{durationText.textContent='端末で動画を再生できません。元の動画で解析します。'}
    v.addEventListener('timeupdate',()=>{if(previewing&&v.currentTime>=+end.value){previewing=false;v.pause();v.currentTime=+slider.value}})
    play.onclick=()=>{v.currentTime=+slider.value;previewing=true;v.play().catch(()=>{previewing=false;durationText.textContent='動画の再生ボタンを押してください。'})}
-   reset.onclick=()=>{slider.value=0;end.value=Math.min(30,clipDuration);targetPoint.value='';change(true)}
+   reset.onclick=()=>{slider.value=0;end.value=Math.min(30,clipDuration);if(targetPoint.value)zoomStatus.textContent='追跡する選手を指定し直してください。';targetPoint.value='';change(true)}
    v.src=URL.createObjectURL(file)
    urls.push(v.src)
    clips.append(node)
@@ -330,6 +346,10 @@ async function compactVideo(file,preview,force,rangeStart=0,rangeEnd=null){
 form.onsubmit=async e=>{
  e.preventDefault()
  if(btn.disabled)return
+ if(kind.value==='same'&&clips.querySelector('.target-point')?.value.split(';').length===1&&clips.querySelector('.target-point').value){
+   statusBox.textContent='比較する相手をもう1人タップしてください。'
+   return
+ }
  btn.disabled=true
  const body=new FormData(form),originals=chosenFiles()
  files.disabled=true;targetFiles.forEach(input=>input.disabled=true);kind.disabled=true;modeButtons.forEach(button=>button.disabled=true)

@@ -1399,6 +1399,61 @@ def track_frame(runs,poses,frame,t,group):
         runs.append(run)
 
 
+def retry_side_window(run,entry,path,start,hz,condition,deadline,region):
+    """Recheck one promising interval without replacing the original tracking."""
+    if entry["directional"] or condition=="other" or len(run.times)<hz or deadline-time.monotonic()<15:
+        return
+    times=np.array(run.times)
+    quality=np.array([float(p[4]<.68 and p[2]>=18)*(v or 0)
+                      for p,v in zip(run.positions,run.view_projections)])
+    starts=np.arange(max(0,math.floor(times[0]*4)/4),times[-1]+1/hz-1.5+.001,.25)
+    if not len(starts):
+        return
+    scores=[quality[(times>=t)&(times<t+1.5)].sum() for t in starts]
+    best=int(np.argmax(scores))
+    for index in (best,best-1,best+1):
+        if not 0<=index<len(starts) or scores[index]<hz*.6 or deadline-time.monotonic()<15:
+            continue
+        offset=float(starts[index])
+        if check_side_window(run,entry,path,start,offset,hz,condition,deadline,region):
+            return
+
+
+def check_side_window(run,entry,path,start,offset,hz,condition,deadline,region):
+    try:
+        candidates=analyze_video(path,None,None,start+offset,condition,min(deadline-5,time.monotonic()+12),
+                                 end=start+offset+1.5,region=region)
+    except (ValueError,TimeoutError,OSError):
+        return
+    original={round(t*hz):j for t,j in zip(run.times,run.joints)}
+    matches=[]
+    for candidate,track in candidates:
+        distances=[]
+        for t,joints in zip(track.times,track.joints):
+            old=original.get(round((t+offset)*hz))
+            if old is None:
+                continue
+            torso=[11,12,23,24]
+            scale=np.linalg.norm(old[11]-old[23])
+            if scale>10:
+                distances.append(np.linalg.norm((old[torso]-joints[torso]).mean(axis=0))/scale)
+        if len(distances)>=max(6,hz*.35) and np.percentile(distances,90)<.55:
+            matches.append(candidate)
+    if len(matches)!=1 or not matches[0]["directional"] or matches[0]["stride_disagreement"]:
+        return
+    measured=matches[0]
+    for key in ("directional","direction_method","contacts","auto_stride","stride_disagreement","stride_reason","side_reference"):
+        entry[key]=measured[key]
+    entry["stride_uncertain"]=True
+    entry["retry_window"]=round(offset,2)
+    for contact in entry["contacts"].values():
+        for key in ("start","end"):
+            contact[key]=round(contact[key]+offset,2)
+    if measured["model_height"]:
+        entry["model_height"]=measured["model_height"]
+    return True
+
+
 def analyze_video(path, outpath, point, start, condition, deadline, fast=True, end=None, high_res=False, region=None, target=None):
     cap = cv2.VideoCapture(path)
     out = None
@@ -1436,9 +1491,10 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
         shape = size(720)
         motion_shape=size(480)
         motion_scale=np.asarray(shape,float)/motion_shape
-        out = cv2.VideoWriter(outpath,cv2.VideoWriter_fourcc(*"mp4v"),fps/step,shape)
-        if not out.isOpened():
-            raise RuntimeError()
+        if outpath is not None:
+            out = cv2.VideoWriter(outpath,cv2.VideoWriter_fourcc(*"mp4v"),fps/step,shape)
+            if not out.isOpened():
+                raise RuntimeError()
         opts = vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=MODEL_PATH),
             running_mode=vision.RunningMode.VIDEO,num_poses=3 if target is not None else 10)
         count = 0
@@ -1593,6 +1649,11 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
             entries = [entry for entry in entries if entry['detected']>=max(3,hz*.35) or entry['contacts']]
         if not entries:
             raise NoRunnerDetected("追跡できませんでした。全身が大きく映る場面を切り取るか、軽量化をオフにして再試行してください。")
+        if outpath is None:
+            return [(e,runs[e["number"]-1]) for e in entries]
+        if fast and not short_clip and not high_res and target is None:
+            for entry in sorted(entries,key=lambda e:-e["detected"])[:2]:
+                retry_side_window(runs[entry["number"]-1],entry,path,start,hz,condition,deadline,region)
         for entry in entries:
             if not entry['ready']:
                 continue
