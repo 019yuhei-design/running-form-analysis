@@ -272,7 +272,7 @@
       if(wasEmpty)reference=at;
       const visible=candidates.filter(person=>Math.abs(person.time-at)<.16).length;
       $('videoHint').textContent=visible?`${visible}人を認識しました。登録済みの番号は維持しています。`:'この場面で登録済みの選手を確認できませんでした。番号は維持しています。';
-      message(selected.size?`${selected.size}人の選択を保持しています。そのまま生成できます。`:visible?'どの選手を追尾しますか？ 骨格線の番号をタップしてください。':'選手を認識できませんでした。別の場面を選んでください。');
+      message(selected.size?`${selected.size}人の選択を保持しています。そのまま生成できます。`:visible?'どの選手を追尾しますか？ 番号をタップしてください。':'選手を認識できませんでした。別の場面を選んでください。');
     }catch(error){if(serial===sequence){message(error.message,true);$('videoHint').textContent='別の場面で再検出するか、手動で囲んでください。';}}
     finally{if(serial===sequence){detecting=false;update();}}
   }
