@@ -189,8 +189,17 @@ def analyze():
         return "動画は1〜4本選んでください。",400
     results = []
     deadline = time.monotonic()+210
+    jobs=[]
     for i,f in enumerate(files):
-        row = dict(name=f.filename)
+        targets=request.form.get(f"target{i}","").split(";")
+        if len(targets)>1 and (len(files)!=1 or request.form.get("analysis_kind")!="same"
+                               or len(set(targets))!=len(targets) or not all(targets)):
+            return "比較する選手を選び直してください。",400
+        jobs.extend((i,f,target,n) for n,target in enumerate(targets))
+    if len(jobs)>4:
+        return "選手は4人まで指定できます。",400
+    for i,f,target,selection in jobs:
+        row = dict(name=f.filename,selection=selection+1 if len(jobs)>len(files) else None)
         results.append(row)
         key = uuid.uuid4()
         final = root/(key.hex+".mp4")
@@ -213,7 +222,7 @@ def analyze():
                         raise ValueError()
                 except ValueError:
                     raise ValueError("トリミングの開始・終了位置を30秒以内で選び直してください。")
-            height_text=request.form.get(f"height{i}","").strip()
+            height_text=request.form.get(f"height{i}","").strip() if not selection else ""
             if height_text:
                 try:
                     height=float(height_text)
@@ -225,6 +234,8 @@ def analyze():
             with tempfile.TemporaryDirectory(dir=UPLOAD_DIR,prefix="runner-") as folder:
                 src = str(Path(folder)/("input"+ext))
                 tmp = str(Path(folder)/"temp.mp4")
+                if selection:
+                    f.stream.seek(0)
                 f.save(src)
                 begin,cpu = time.monotonic(),time.process_time()
                 compact_fps=request.form.get(f"compact_fps{i}")
@@ -267,9 +278,9 @@ def analyze():
                     except ValueError:
                         raise ValueError("遠距離の拡大位置を選び直してください。")
                 options={"region":region} if region else {}
-                if request.form.get(f"target{i}"):
+                if target:
                     try:
-                        tx,ty=map(float,request.form[f"target{i}"].split(","))
+                        tx,ty=map(float,target.split(","))
                         if not 0<=tx<=1 or not 0<=ty<=1 or region:
                             raise ValueError()
                     except ValueError:
@@ -281,7 +292,7 @@ def analyze():
                 try:
                     metrics = analysis.analyze_video(src,tmp,None,start,condition,deadline,fast,end=end,**options)
                 except analysis.NoRunnerDetected:
-                    if not fast or distant or deadline-time.monotonic()<30:
+                    if not fast or distant or target or deadline-time.monotonic()<30:
                         raise
                     metrics = analysis.analyze_video(src,tmp,None,start,condition,deadline,fast,end=end,high_res=True,**options)
                     row["retried_tracking"]=True

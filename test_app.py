@@ -15,6 +15,33 @@ def pose(x):
 
 
 class Tests(unittest.TestCase):
+    def test_same_clip_selected_runners(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        from analysis import NoRunnerDetected
+        with patch("analysis.analyze_video",side_effect=NoRunnerDetected("追跡できませんでした")) as analyze:
+            response=app.test_client().post("/analyze",data={"videos":(BytesIO(b"test"),"test.mp4"),
+                "analysis_kind":"same","target0":".4,.5;.7,.6"})
+        self.assertEqual(response.status_code,200)
+        self.assertEqual([call.kwargs["target"] for call in analyze.call_args_list],[(.4,.5),(.7,.6)])
+
+    def test_retry_requires_matching_runner(self):
+        from unittest.mock import patch
+        from analysis import check_side_window
+        points=np.zeros((33,2),dtype=int)
+        points[23:25,1]=30
+        run=SimpleNamespace(times=[i/20 for i in range(40)],joints=[points]*40)
+        candidate=dict(directional={"left_to_right":1.5},direction_method={},contacts={},
+                       auto_stride=None,stride_disagreement=False,stride_reason="",side_reference={},
+                       model_height=1.6)
+        entry={}
+        with patch("analysis.analyze_video",return_value=[(candidate,run)]):
+            self.assertTrue(check_side_window(run,entry,"test",0,0,20,None,1000,None))
+        self.assertTrue(entry["stride_uncertain"])
+        other=SimpleNamespace(times=run.times,joints=[points+100]*40)
+        with patch("analysis.analyze_video",return_value=[(candidate,other)]):
+            self.assertFalse(check_side_window(run,{},"test",0,0,20,None,1000,None))
+
     def test_tracking_failure_retries_with_higher_resolution(self):
         from io import BytesIO
         from unittest.mock import patch

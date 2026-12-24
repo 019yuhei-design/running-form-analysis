@@ -42,7 +42,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 </style>
 {% include 'comparison.html' %}
 {% for r in results %}
-<article class="result-card"><div class="video-box"><h3>{{r.name}}</h3>
+<article class="result-card"><div class="video-box" data-selection="{{r.selection or ''}}"><h3>{{r.name}}{% if r.selection %}・選択した{{r.selection}}人目{% endif %}</h3>
 {% if r.error %}<p role="alert">{{r.error}}</p>
 {% else %}
 {% if r.trim_end is defined %}<p class="trim-result"><b>解析した区間</b>　元動画の {{'%.2f'|format(r.trim_start)}}〜{{'%.2f'|format(r.trim_end)}}秒</p><small>再生時間と測定時刻は切り取った区間の先頭を0秒として表示します。</small>{% endif %}
@@ -67,6 +67,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <div class="report-head"><span>RUN REPORT</span><h3>今回の走り</h3></div>
 <div class="metric-grid">
 <div class="metric-tile primary" data-model-height="{{a.model_height or ''}}">
+{% if a.retry_window is defined %}<small>横向きの場面を再解析（{{a.retry_window}}秒から約1.5秒）</small><button type="button" onclick="replay(this,{{a.retry_window}})">この区間を見る</button>{% endif %}
 {% set left=a.directional.left_to_right %}
 {% set right=a.directional.right_to_left %}
 {% set li=a.instant.left_to_right %}
