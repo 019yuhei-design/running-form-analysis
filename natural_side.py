@@ -34,7 +34,7 @@ def select_cycle(poses, fps, boxes, hint=None):
     visibility=np.interp(np.arange(len(visibility)),detected,visibility[detected])
     candidates=[]
     for first in detected:
-        endpoints=detected[(detected-first>=max(5,round(fps*.45)))&(detected-first<=round(fps*2.8))]
+        endpoints=detected[(detected-first>=max(5,round(fps*.45)))&(detected-first<=round(fps*3.3))]
         for last in endpoints:
             period=last-first
             if not valid[first:last+1].all():
@@ -55,9 +55,19 @@ def select_cycle(poses, fps, boxes, hint=None):
             # the runner's gait before repeating.
             edge_penalty=1-min(abs(section[0]),abs(section[-1]))
             angle_variation=float(np.std(section))
+            # The athlete can turn from approaching to receding while the
+            # sideways score stays high. Compare the visible torso at the seam.
+            start_torso=poses[first][0];end_torso=poses[last][0]
+            start_axis=start_torso[12]-start_torso[11]
+            end_axis=end_torso[12]-end_torso[11]
+            turn=abs(start_axis[0]/max(np.linalg.norm(start_axis),.001)-end_axis[0]/max(np.linalg.norm(end_axis),.001))
             # Prioritize matching body positions at the loop boundary. A long
             # interval with mismatched leg positions creates a visible jump.
-            score=1.45*error+.85*(1-profile)+.30*edge_penalty+.30*angle_variation+.55*(1-clear)+.30*(1-height)+.4*proximity-.12*min(period/fps,2.6)
+            duration=period/fps
+            # Reward longer real sequences only when both ends have a
+            # compatible stride. Do not trade a visible jump for extra time.
+            length_bonus=.32*min(duration,3.2)*max(0,1-error/.55)
+            score=1.45*error+.85*(1-profile)+.30*edge_penalty+.30*angle_variation+.35*turn+.55*(1-clear)+.30*(1-height)+.4*proximity-length_bonus
             candidates.append((score,first,last))
     if not candidates:
         raise RuntimeError('真横から映った走りの周期を検出できませんでした。')
@@ -288,7 +298,7 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
         cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60)
         return first,last,fps,count,cycle,speed
     cap=cv2.VideoCapture(str(source));fps=cap.get(cv2.CAP_PROP_FPS) or 30;count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    radius=1.8 if quality=='fast' else 1.25
+    radius=1.8 if quality=='fast' else (1.75 if restore_frames else 1.25)
     start=max(0,hint-round(radius*fps));end=min(count,hint+round(radius*fps)+1)
     # 60fps output uses interpolation; pose estimation need not run 60 times
     # per second. Reusing masks avoids a second expensive inference pass.
@@ -326,6 +336,7 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
             return first,last,fps,count,cycle,speed
         raise RuntimeError('横から映っている場面で選手を選び直してください。') from exc
     sample_indices=[i for i in sorted(samples) if first<=i<=last]
+    samples={i:samples[i] for i in sample_indices}
     cached=[samples[i] for i in sample_indices]
     if quality=='smooth' and restore_frames:
         progress(40)
