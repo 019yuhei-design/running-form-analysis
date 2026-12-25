@@ -5,6 +5,21 @@ from analysis import Tracker, coaching
 from app import app
 
 
+class StartTest(unittest.TestCase):
+    def test_windows(self):
+        from analysis import start_analysis
+        samples = [(i/10,a) for i,a in enumerate([50,51,49,80,50,38,38,38,38,38,25,25,25,25,25,10])]
+        report = start_analysis(samples)
+        self.assertEqual([w['angle'] for w in report['windows']], [50,38,25])
+        self.assertIn('25°',report['message'])
+
+    def test_missing_launch(self):
+        from analysis import start_analysis
+        report = start_analysis([(0,45),(.5,42),(.65,42),(.85,43),(1.5,12)])
+        self.assertEqual(len(report['windows']),1)
+        self.assertIn('真横',report['message'])
+
+
 def pose(x):
     points = [SimpleNamespace(x=x,y=.5,visibility=1) for i in range(33)]
     for i in [11,12]:
