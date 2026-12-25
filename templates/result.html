@@ -62,6 +62,17 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <h3><span class="tag">{{a.number}}番</span>　{{a.start}}秒から {{a.duration}}秒間</h3>
 <button type="button" onclick="replay(this,{{a.start}})">この人の場面を見る</button>
 {% if a.lost %}<small>途中で追跡が途切れました</small>{% endif %}
+{% if a.launch %}
+<section class="tip good">
+<strong>スタート分析｜上体の起き方</strong>
+<p>{{a.launch.message}}</p>
+{% for w in a.launch.windows %}
+<button type="button" onclick="replay(this,{{w.time}})">{{w.time}}〜{{w.time+0.5}}秒 · {{w.angle}}° ▶</button>
+{% endfor %}
+<p>選んだ開始位置を0秒として、読めた区間だけ表示。角度は肩と腰を結ぶ線の垂直からの傾きで、0°に近いほど直立です。</p>
+<small>再生して、最初の数歩で腰より先に肩だけが上がっていないか確認しよう。</small>
+</section>
+{% endif %}
 {% if a.ready or a.instant or a.directional %}
 <div class="features">
 <div class="report-head"><span>RUN REPORT</span><h3>今回の走り</h3></div>

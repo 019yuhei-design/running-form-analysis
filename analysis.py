@@ -223,6 +223,7 @@ class Run:
         self.number = number
         self.start = start
         self.tracker = Tracker(np.asarray(point))
+        self.start_samples = []
         self.angles = []
         self.samples = []
         self.positions = []
@@ -257,6 +258,9 @@ class Run:
 
         dx,dy = xy[11:13].mean(0)-xy[23:25].mean(0)
         self.angles.append(math.degrees(math.atan2(abs(dx),-dy)))
+        if (self.times and self.times[-1]<1.5 and self.positions[-1][4]<.68
+                and dy<0 and min(pose[k].visibility for k in (11,12,23,24))>=.6):
+            self.start_samples.append((self.times[-1],self.angles[-1]))
         if self.positions[-1][4]<.68 and min(pose[k].visibility for k in (11,12,13,14,15,16))>=.6:
             self.arm_samples.append(((xy[15,0]-xy[11,0])/scale,(xy[16,0]-xy[12,0])/scale))
             self.arm_times.append(self.times[-1])
@@ -285,6 +289,10 @@ class Run:
             self.knee_times.append(self.times[-1])
 
     def summary(self,condition,hz):
+        launch = None
+        if condition=="start":
+            launch = start_analysis(self.start_samples)
+            condition = "accel"
         n = len(self.angles)
         ready = n>=max(8,hz)
         lo,mid,hi = np.percentile(self.angles,[10,50,90])
@@ -414,11 +422,30 @@ class Run:
                                     ground_events=ground_events,ground_feet=self.foot_samples,knee_times=[t for value,t in knees],
                                     arm_times=self.arm_times,elbow_samples=self.elbow_samples if condition!="other" else ())
         model_height = estimate_model_height(self.height_samples)
-        return dict(auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
+        return dict(launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
                     coach=coach)
+
+
+def start_analysis(samples):
+    windows = []
+    for i in range(3):
+        start = i / 2
+        points = [(t,a) for t,a in samples if start<=t<start+.5 and 0<=a<90]
+        if len(points)>=3 and points[-1][0]-points[0][0]>=.2:
+            windows.append(dict(time=start, angle=round(float(np.median([a for _,a in points])))))
+    message = "動き出しから肩と腰が真横に映る動画で試してください。"
+    if len(windows)>=2 and windows[0]["time"]==0:
+        change = windows[0]["angle"]-windows[-1]["angle"]
+        if abs(change)<5:
+            message = "最初と最後の区間で上体の傾きはほぼ同じです。"
+        elif change>0:
+            message = f"最初の区間より最後の区間で上体が約{change}°起きています。"
+        else:
+            message = f"最初の区間より最後の区間で上体の傾きが約{-change}°大きくなっています。"
+    return dict(windows=windows, message=message)
 
 
 def model_height_sample(world, pose):
@@ -1712,7 +1739,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                 cv2.putText(frame,label,(x-tw//2,y+th//2),font,scale,(255,255,255),2,cv2.LINE_AA)
             out.write(frame)
         return dict(runners=entries,group=group,limit=len(runs)>=100,
-                    phase={"side":"一定速","accel":"加速"}.get(condition,"区間指定なし"))
+                    phase={"start":"スタート","side":"一定速","accel":"加速"}.get(condition,"区間指定なし"))
     finally:
         cap.release()
         if out is not None:

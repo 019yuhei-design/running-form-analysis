@@ -125,10 +125,10 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <p class="trim-duration" role="status">動画を読み込み中…</p>
 <div class="trim-tools"><button class="trim-preview" type="button" disabled>選んだ区間を再生</button><button class="trim-reset" type="button" disabled>最初に戻す</button></div>
 </div>
-<details><summary>設定を変更（撮影区間）</summary>
+<div>
 <label>撮影した区間
-<select class="condition"><option value="">指定なし（全員の特徴）</option><option value="accel">真横から・加速中</option><option value="side">真横から・一定の速さ</option><option value="other">その他（骨格表示のみ）</option></select></label>
-</details></article></template>
+<select class="condition"><option value="">指定なし（全員の特徴）</option><option value="start">真横から・スタート分析</option><option value="accel">真横から・加速中</option><option value="side">真横から・一定の速さ</option><option value="other">その他（骨格表示のみ）</option></select></label>
+<small>スタート分析は、動き出す瞬間に動画の開始位置を合わせてください。最初の1.5秒を比べます。</small></div></article></template>
 <div id="actions" hidden>
 <label style="background:#edf8f4;border-radius:10px;padding:12px"><input id="compact-video" type="checkbox" checked style="min-height:0"> 重い動画を自動で軽量化（おすすめ）</label>
 <p class="note">容量が大きい動画は、選んだ区間だけを圧縮して送信します。対応していない端末では元の動画を使います。</p>
