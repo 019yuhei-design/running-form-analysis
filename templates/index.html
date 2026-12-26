@@ -107,6 +107,8 @@ body>main>form input[type=file]{background:#f1f8fa;border:1px dashed #789ba9}
 <div id="clips"></div>
 <template><article>
 <h3></h3>
+<label>100mの持ちタイム（秒・任意）<input class="pb-before" type="number" min="8" max="120" step="0.01" inputmode="decimal" placeholder="例 11.99" style="width:100%;padding:9px;border:1px solid #c9d6df;border-radius:12px"></label>
+<small>動画のピッチと100mの平均速度から、1歩の目安を比較できます。</small>
 <label>分析したい人の身長（cm）<input class="height-before" type="number" min="100" max="230" step="0.1" inputmode="decimal" placeholder="例 165（任意）" style="width:100%;padding:9px;border:1px solid #c9d6df;border-radius:12px"></label>
 <p class="note">身長を入力するとストライドの距離を補正できます。</p>
 <div class="trim-panel">
@@ -171,7 +173,7 @@ targetFiles.forEach(input=>input.addEventListener('change',()=>files.onchange())
 let urls=[]
 files.onchange=()=>{
  const previous=new Map([...clips.querySelectorAll('article')].map(article=>[
-   article.dataset.fileKey,{height:article.querySelector('.height-before').value,condition:article.querySelector('.condition').value,start:article.querySelector('.trim-start').value,end:article.querySelector('.trim-end').value,zoom:article.querySelector('.zoom-point').value,target:article.querySelector('.target-point').value,distant:article.querySelector('.distance-mode').checked}]))
+   article.dataset.fileKey,{pb:article.querySelector('.pb-before').value,height:article.querySelector('.height-before').value,condition:article.querySelector('.condition').value,start:article.querySelector('.trim-start').value,end:article.querySelector('.trim-end').value,zoom:article.querySelector('.zoom-point').value,target:article.querySelector('.target-point').value,distant:article.querySelector('.distance-mode').checked}]))
  urls.forEach(url=>URL.revokeObjectURL(url))
  urls=[]
  clips.replaceChildren()
@@ -235,8 +237,9 @@ files.onchange=()=>{
    get('select').name='condition'+n
    slider.name='start'+n
    end.name='end'+n
+   get('.pb-before').name='pb'+n
    get('.height-before').name='height'+n
-   if(saved){get('.height-before').value=saved.height;get('select').value=saved.condition;get('.distance-mode').checked=!!saved.distant;zoom.value=saved.zoom||'';targetPoint.value=saved.target||'';if(targetPoint.value)zoomStatus.textContent='選手を指定済みです。';else if(zoom.value)zoomStatus.textContent='拡大範囲を設定済みです。'}
+   if(saved){get('.pb-before').value=saved.pb||'';get('.height-before').value=saved.height;get('select').value=saved.condition;get('.distance-mode').checked=!!saved.distant;zoom.value=saved.zoom||'';targetPoint.value=saved.target||'';if(targetPoint.value)zoomStatus.textContent='選手を指定済みです。';else if(zoom.value)zoomStatus.textContent='拡大範囲を設定済みです。'}
    if(!comparing&&targetPoint.value.includes(';'))targetPoint.value=''
    let previewing=false,clipDuration=0,minLength=.1
    function display(){
