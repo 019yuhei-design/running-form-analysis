@@ -2030,7 +2030,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                 cv2.circle(frame,(x,y),radius,color,2,cv2.LINE_AA)
                 cv2.putText(frame,label,(x-tw//2,y+th//2),font,scale,(255,255,255),2,cv2.LINE_AA)
             out.write(frame)
-        return dict(runners=entries,group=group,limit=len(runs)>=100,
+        return dict(frame_count=count,frame_rate=hz,runners=entries,group=group,limit=len(runs)>=100,
                     phase={"start":"スタート","side":"一定速","accel":"加速"}.get(condition,"区間指定なし"))
     finally:
         cap.release()
