@@ -250,7 +250,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% endif %}
 {% if a.directional or a.instant or a.cycle %}<small>AIによる概算です。着地間の推定と瞬間の足の開き幅は区別して表示します。</small>{% else %}<small>{{a.stride_reason}}</small>{% endif %}
 {% if a.ready %}<div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
-<div class="tip next"><strong>↗ 次に意識すること</strong><p>{{a.tips.goal if a.tips else '全身が映るように撮影しよう。'}}</p>{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">この場面を見る</button>{% endif %}</div>
+<div class="tip next form-issue"><strong>今回の走りの課題</strong><p>{{a.issue.text}}</p>{% if a.issue.at is not none %}<button type="button" onclick="replay(this,{{a.issue.at}})">この場面を見る</button>{% endif %}</div>
 <details><summary>測定の詳しい説明</summary>
 {% if a.directional.left_to_right and a.directional.right_to_left and a.auto_stride %}<p>左右を合わせた平均1歩の概算は<span data-ai-m="{{a.auto_stride}}">{{'%.1f'|format(a.auto_stride)}}</span>mです。</p>{% endif %}
 

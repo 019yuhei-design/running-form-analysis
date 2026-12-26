@@ -228,6 +228,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(runs),1)
         self.assertEqual(len(runs[0].times),2)
 
+    def test_issue_reports_what_was_seen(self):
+        from analysis import form_issue,feedback
+        tips=feedback([5]*20,[i/20 for i in range(20)],20,'side',{})
+        self.assertIn('特定できません',form_issue([],[],tips)['text'])
+        steps=[dict(landing=dict(ahead=x>35,offset=x,time=i)) for i,x in enumerate([55,70,5])]
+        issue=form_issue(steps,[],tips)
+        self.assertIn('3歩のうち2歩',issue['text'])
+        self.assertEqual(issue['at'],1)
+        evidence=dict(text='左右差',at=.3)
+        self.assertEqual(form_issue([],[dict(evidence=evidence)],tips),evidence)
+
     def test_feedback(self):
         from analysis import feedback
         times = [i/20 for i in range(40)]

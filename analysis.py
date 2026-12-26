@@ -135,6 +135,23 @@ def coaching(samples, condition, total, hz):
     return dict(stats=stats,focus=focus,drill=drill,demo=demo)
 
 
+def form_issue(plant,training,tips):
+    landings=[s["landing"] for s in plant if s.get("landing")]
+    ahead=[s for s in landings if s["ahead"]]
+    if len(ahead)>=2 and len(ahead)/len(landings)>=.6:
+        return dict(text=f"着地したとき、足首が腰より大きく前に出ています。確認できた{len(landings)}歩のうち{len(ahead)}歩で見られました。",
+                    at=max(ahead,key=lambda s:s["offset"])["time"])
+    for item in training:
+        if item.get("evidence"):
+            return item["evidence"]
+    if ahead:
+        return dict(text=f"足首が腰より大きく前に出て見えたのは、確認できた{len(landings)}歩のうち{len(ahead)}歩です。毎回の癖かは判断できません。",
+                    at=ahead[0]["time"])
+    if tips:
+        return dict(text=tips["goal"],at=tips["check"])
+    return dict(text="連続して追えた区間が短く、課題を特定できませんでした。",at=None)
+
+
 def feedback(angles, times, hz, condition, coach):
     """Compare non-overlapping one-second windows, excluding gaps in tracking."""
     width = max(8, round(hz))
@@ -157,17 +174,12 @@ def feedback(angles, times, hz, condition, coach):
         good = "上体が安定した区間は確認できませんでした。"
         at = None
     check = None
-    if coach.get('demo')=='march':
-        goal = "左右の膝の曲げ伸ばしに差。足踏みで左右のリズムを確認。"
-    elif condition=='accel':
-        goal = "加速時、腕と脚をそろえてテンポを上げよう。"
-    elif len(windows)>1 and worst[0]>=10 and worst[0]-spread>=3:
-        check = worst[1]
-        goal = f"上体の前傾角度の差が{worst[0]:.1f}°。肩の力を抜いて走っているか見返そう。"
-    elif coach.get('demo')=='skip':
-        goal = "肩の力を抜き、左右の足音をそろえよう。"
-    else:
-        goal = "足踏みから軽いランへ。左右の足音をそろえよう。"
+    goal = "今回の映像では、はっきりした課題を特定できませんでした。"
+    if coach.get("demo")=="march":
+        goal=coach.get("focus") or "左右の膝の曲げ伸ばしの幅に差があります。"
+    elif condition!="accel" and len(windows)>1 and worst[0]>=10 and worst[0]-spread>=3:
+        check=worst[1]
+        goal=f"{check}秒付近では上体の傾きが約1秒間で{worst[0]:.1f}°変化し、安定した区間（{spread:.1f}°）より大きく揺れています。"
     return dict(good=good,goal=goal,at=at,check=check)
 
 
@@ -444,7 +456,9 @@ class Run:
                     direction_method={}
                     stride=None
                     stride_uncertain=False
-        return dict(plant=planted_leg(self,ground_events,hz),support=support,cycle=cycle,launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
+        plant=planted_leg(self,ground_events,hz)
+        tips=feedback(self.angles,self.times,hz,condition,coach)
+        return dict(issue=form_issue(plant,training,tips),plant=plant,support=support,cycle=cycle,launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=tips,
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
