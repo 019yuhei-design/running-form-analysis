@@ -133,25 +133,35 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <label>目標タイム（秒）<input class="goal-time" type="number" inputmode="decimal" min="8" max="120" step=".01" placeholder="例 11.80" value="{{r.goal if r.goal and r.runners|length==1 else ''}}" style="width:100%"></label>
 {% if (r.pb or r.goal) and r.runners|length>1 %}<button type="button" data-pb="{{r.pb or ''}}" data-goal="{{r.goal or ''}}">入力したタイムをこの選手に使う</button>{% endif %}
 <p role="status" class="goal-gap" style="color:#65f7cf;font-weight:bold"></p>
+<section class="simulation" style="background:#092437;border-radius:12px;padding:14px;margin:12px 0;color:white">
+<b>もし走り方が変わったら？</b>
+<p class="sim-base"></p>
+<label>ピッチ（1秒あたりの歩数） <output></output><input type="range" min="-5" max="5" step=".1" value="0" style="width:100%;accent-color:#57efd0"></label>
+<label>ストライド（1歩の長さ） <output></output><input type="range" min="-5" max="5" step=".1" value="0" style="width:100%;accent-color:#57efd0"></label>
+<button type="button" class="sim-goal">目標に届く組み合わせを見る</button>
+<button type="button" class="sim-reset">元に戻す</button>
+<div role="status"><div class="sim-time" style="font-size:26px;font-weight:800;color:#63f1ce"></div><p class="sim-explain"></p></div>
+<small>100m全体で同じ割合だけ変化すると仮定した計算です。実際には歩幅を広げるとピッチが下がることもあります。予測タイムではありません。</small>
+</section>
 <div class="goal-plan" hidden>
 {% set plans=a.training|selectattr('evidence','defined')|list %}
 {% set early=a.plant|default([],true)|selectattr('landing')|selectattr('landing.ahead')|list %}
 {% if early %}
 <b>まず確認するのは足の戻し方</b>
-<p>足首が腰より大きく前に出て見えた場面が{{early|length}}回あります。足を前に伸ばして距離を稼ごうとせず、軽い走りで膝の下に足を戻す感覚を試そう。</p>
+<p>足首が腰より大きく前に出て見えた場面が{{early|length}}回あります。足を前に伸ばして距離を稼ごうとせず、接地したときの腰と足首の位置を比べてみよう。</p>
 <button type="button" onclick="freezePlant(this,{{early[0].landing.time}})">接地を確認</button>
 <p>次回は同じ距離のタイムと、足首が前に出た場面の割合を比べよう。</p>
 {% elif plans %}
 {% set plan=plans[0] %}
 <b>優先ポイント　{{plan.title}}</b>
-<p>{{plan.evidence.text}}</p><p>{{plan.cue}} {{plan.amount}}</p>
+<p>{{plan.evidence.text}}</p><p>{{plan.cue}}</p>
 <p>次回は{{plan.check}}</p>
 {% if plan.evidence.at is not none %}<button type="button" onclick="replay(this,{{plan.evidence.at}})">この動きを見る</button>{% endif %}
 {% else %}
 <b>次は区間ごとに比べよう</b>
 <p>今回の映像だけでは改善箇所を絞れません。次の計測で30mの通過タイムと100mのタイムを記録し、前回と比べてスタートから30mと残り70mのどちらで差が出たか確認しよう。</p>
 {% endif %}
-<small>この動きだけで何秒短縮できるかは分かりません。練習の効果は同じ条件の区間タイムで確認しましょう。</small>
+<small>この動きだけで何秒短縮できるかは分かりません。同じ条件の区間タイムで変化を確認できます。</small>
 </div>
 <p role="status" class="pb-result"></p>
 {% if pace %}<small>映像の{{pace.count}}歩から計算。100mにはスタートも含むので、中間走の1歩とは差が出ます。等速動画で比較してください。</small>{% endif %}
@@ -219,23 +229,10 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.directional or a.instant or a.cycle %}<small>AIによる概算です。着地間の推定と瞬間の足の開き幅は区別して表示します。</small>{% else %}<small>{{a.stride_reason}}</small>{% endif %}
 {% if a.ready %}<div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
 <div class="tip next"><strong>↗ 次に意識すること</strong><p>{{a.tips.goal if a.tips else '全身が映るように撮影しよう。'}}</p>{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">この場面を見る</button>{% endif %}</div>
-<section class="training">
-<h3>速くなるための練習メニュー</h3><p class="training-note">今回の映像から優先する練習を選びました。まず1つ、余裕があれば次の練習へ。筋力不足は映像だけでは判断できません。</p>
-{% for advice in a.training %}
-<div class="training-card"><small>{{"今日の優先練習" if loop.first else "合わせて試す練習"}}</small><h4>{{advice.title}}</h4><p class="observation">{{advice.observation}}</p>{% if advice.evidence %}<p class="training-evidence" style="background:#eff5fa;padding:10px;border-radius:8px"><b>映像で確認した特徴</b><br><span>{{advice.evidence.text}}</span>{% if advice.evidence.at is not none %}<br><button type="button" onclick="replay(this,{{advice.evidence.at}})">{{advice.evidence.at}}秒の場面を見る</button>{% endif %}</p>{% endif %}<strong>{{advice.cue}}</strong><p><b>練習名</b>　{{advice.drill}}</p><p><b>速さにつながる理由</b>　{{advice.why}}</p>
-<ol class="drill-steps">{% for step in advice.practice_steps %}<li>{{step}}</li>{% endfor %}</ol>
-<p class="amount">{{advice.amount}}</p>
-{% if advice.running %}<div style="border:1px solid #b6ddce;background:#eef8f4;padding:12px;border-radius:12px;margin-top:10px"><b>走練習の例　{{advice.running.name}}</b><div style="font-weight:800;font-size:21px;color:#006550;margin:6px 0">{{advice.running.distance}}m × {{advice.running.reps}}本 × {{advice.running.sets}}セット</div><p>本間休憩 {{advice.running.rest}}{% if advice.running.set_rest %} ／ セット間 {{advice.running.set_rest}}{% endif %}</p><p>{{advice.running.cue}}</p><small>余裕のある速さで、まず1セット。疲れてフォームが崩れたら終了。</small></div>{% endif %}
-<p><b>走りにつなげる</b>　{{advice.transfer}}</p>
-<p><b>気をつけること</b>　{{advice.avoid}}</p>
-<p><b>次の動画で確認</b>　{{advice.check}}</p><p class="muscles"><b>関係する筋肉</b>　{{advice.muscles}}</p><p><b>補助トレーニング</b>　{{advice.strength}}</p></div>
-{% endfor %}
-<small>走練習は今日の課題に合うものを1つ選び、準備運動後に指導者と無理なく行ってください。痛みが出たら中止しましょう。練習例の参考 <a href="https://coachathletics.com.au/sprints-sessions" target="_blank" rel="noopener noreferrer">Australian Athletics</a></small>
-</section>
 <details><summary>測定の詳しい説明</summary>
 {% if a.directional.left_to_right and a.directional.right_to_left and a.auto_stride %}<p>左右を合わせた平均1歩の概算は<span data-ai-m="{{a.auto_stride}}">{{'%.1f'|format(a.auto_stride)}}</span>mです。</p>{% endif %}
 
-<p>準備運動をして指導者と無理なく試してください。痛みが出たら中止してください。</p>
+
 {% if a.coach.stats %}<p>{{a.coach.stats}}</p>{% endif %}
 <p>画面の垂直線に対する上体の傾きの中央値は{{a.lean}}°。傾きの変化幅は{{a.spread}}°。肩と腰を結ぶ線の傾きが、測定区間内でどのくらい変わったかを表します。撮影角度や加速でも変わります。</p>
 <p>膝の動きに関わる筋肉は、もも裏のハムストリングスともも前の大腿四頭筋です。筋力不足は動画から判断できません。</p>
@@ -286,9 +283,40 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 document.querySelectorAll('.pb-check').forEach(box=>{
  const input=box.querySelector('.pb'),out=box.querySelector('.pb-result'),pace=Number(box.dataset.pace)
  const goal=box.querySelector('.goal-time'),gap=box.querySelector('.goal-gap'),plan=box.querySelector('.goal-plan')
+ const sim=box.querySelector('.simulation'),sliders=[...sim.querySelectorAll('input')],labels=sim.querySelectorAll('output')
+ const preset=sim.querySelector('.sim-goal')
+ function simulate(){
+   const pb=input.valueAsNumber,g=goal.valueAsNumber,valid=pb>=8&&pb<=120
+   const base=valid?pb:12,target=valid&&g>=8&&g<pb?g:null
+   const [a,b]=sliders.map((el,i)=>{
+     const x=Number(el.value)
+     labels[i].textContent=(x>0?'+':'')+x.toFixed(1)+'%'
+     return 1+x/100
+   })
+   const result=base/(a*b),delta=base-result
+   sim.querySelector('.sim-base').textContent=(valid?'持ちタイム ':'例として ')+base.toFixed(2)+'秒を基準に、下のバーを動かしてみよう。'
+   preset.hidden=!target||base/target>1.05*1.05
+   sim.querySelector('.sim-time').textContent='100m換算 '+result.toFixed(2)+'秒'
+   let note=Math.abs(delta)<.005?'元のタイムとほぼ同じです。':Math.abs(delta).toFixed(2)+'秒'+(delta>0?'短く':'長く')+'なります。'
+   if(target)note+=result-target>.005?' 目標まであと'+(result-target).toFixed(2)+'秒。':' 計算上は目標に届きます。'
+   if(pace>0&&valid)note+=' 動画のピッチなら毎秒'+pace.toFixed(2)+'歩から'+(pace*a).toFixed(2)+'歩に相当します。'
+   if(a===1&&b===1)note+=' 例えばピッチを1%上げて、歩幅を1%短くすると、変化がほぼ打ち消し合います。'
+   else note+=' 速さはピッチと1歩の長さの掛け算です。今回の速さは元の'+(a*b*100).toFixed(2)+'%です。'
+   sim.querySelector('.sim-explain').textContent=note
+ }
+ sliders.forEach(el=>el.addEventListener('input',simulate))
+ sim.querySelector('.sim-reset').onclick=()=>{sliders.forEach(el=>el.value=0);simulate()}
+ preset.onclick=()=>{
+   const ratio=input.valueAsNumber/goal.valueAsNumber
+   const first=Math.ceil((Math.sqrt(ratio)-1)*1000)/10
+   sliders[0].value=first
+   sliders[1].value=Math.ceil((ratio/(1+first/100)-1)*1000-1e-8)/10
+   simulate()
+ }
  goal.addEventListener('input',compare)
  function compare(){
    const sec=input.valueAsNumber,target=goal.valueAsNumber
+   simulate()
    plan.hidden=true
    gap.textContent=''
    if(goal.value){

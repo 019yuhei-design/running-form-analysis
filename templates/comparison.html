@@ -102,8 +102,8 @@ document.addEventListener('DOMContentLoaded',()=>{
            right:positive(mr?.value)&&mr.checkValidity()?Number(mr.value):right,
            leftMeasured:!!(positive(ml?.value)&&ml.checkValidity()),rightMeasured:!!(positive(mr?.value)&&mr.checkValidity()),
            measured:!!measured,uncertain:run.dataset.strideUncertain==='true',
-           posture:run.dataset.posture,
-           training:[...run.querySelectorAll('.training-card')].filter(card=>card.querySelector('.training-evidence'))}
+           posture:run.dataset.posture}
+
  }
  function comparePair(a,target,bt){
    const b=measure(target)
@@ -141,11 +141,11 @@ document.addEventListener('DOMContentLoaded',()=>{
      }
      if(a.pitch&&b.pitch&&Math.abs(a.pitch-b.pitch)>=.25){
        notes.push(a.pitch<b.pitch?
-         '相手の脚の切り替えが約'+(b.pitch-a.pitch).toFixed(1)+'回/秒速い。軽いその場マーチから短いもも上げ走につなげ、脚を体の下へ素早く戻す動きを練習しよう。':
+         '相手の脚の切り替えが約'+(b.pitch-a.pitch).toFixed(1)+'回/秒速い。同じ歩幅なら、1秒間に進む距離が長くなります。':
          '自分の脚の切り替えは速めです。リズムを保ちつつ、接地と1歩の距離を確認しよう。')
      }
      if(get('phase').value==='accel'&&a.posture==='上体が後ろに傾き気味'&&b.posture==='前傾を保てています'){
-       notes.push('相手は加速中の前傾が続いています。自分は上体が後ろに傾く場面があるので、壁押しマーチで体を一直線に保ち、自然な前傾から短い加速走につなげよう。')
+       notes.push('相手は加速中の前傾が続いています。自分は上体が後ろに傾く場面があるので、腰と肩の位置を同じ区間で見比べてみよう。')
      }
      if(!notes.length)notes.push('現在の映像からは、速さにつながる明確な歩幅・ピッチの差を確認できませんでした。')
    }else notes.push('同じ局面の映像か確認して、比較する区間を選ぶと歩幅・ピッチの違いを解説します。')
@@ -162,16 +162,6 @@ document.addEventListener('DOMContentLoaded',()=>{
      if(seen.has(value)){out.append(element('p','別の走者を選んでください。'));continue}
      seen.add(value)
      comparePair(a,runners[Number(value)],item.time)
-   }
-   if(a.training.length){
-     out.append(element('h3','自分の映像から見つかった練習課題'))
-     a.training.slice(0,2).forEach(card=>{
-       const item=element('div','', 'compare-advice')
-       item.append(element('strong',card.querySelector('h4').textContent),element('p',card.querySelector('.training-evidence span').textContent))
-       const cue=card.querySelector('strong')
-       if(cue)item.append(element('p',cue.textContent))
-       out.append(item)
-     })
    }
    out.append(element('p','映像で確認できた特徴からの参考分析です。歩幅やピッチ、体格、スタート、計測条件などが関係するため、タイム差の原因を映像だけで特定することはできません。','compare-help'))
  }
