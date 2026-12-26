@@ -5,6 +5,39 @@ from analysis import Tracker, coaching
 from app import app
 
 
+class RhythmTest(unittest.TestCase):
+    def track(self):
+        joints=np.zeros((24,33,2))
+        joints[:,27,0]=[8,20,30,20,8,0]*4
+        return SimpleNamespace(times=np.arange(24)/30,joints=joints,
+            positions=[(0,0,25,0,.15)]*24,view_projections=[1]*24,
+            metric_positions=[(i/30,i*10,.03,1,0) for i in range(24)])
+
+    def test_label_flips(self):
+        from analysis import rhythm_step
+        run=self.track()
+        r=rhythm_step(run,30)
+        self.assertEqual((r["count"],r["value"]),(3,1.8))
+        run.joints[::2,[27,28]]=run.joints[::2,[28,27]]
+        self.assertEqual(rhythm_step(run,30),r)
+
+    def test_no_false_rhythm(self):
+        from analysis import rhythm_step
+        run=self.track()
+        run.view_projections=[.3]*24
+        self.assertIsNone(rhythm_step(run,30))
+        run=self.track()
+        run.metric_positions=[(t,x,k,d,i//6) for i,(t,x,k,d,c) in enumerate(run.metric_positions)]
+        self.assertIsNone(rhythm_step(run,30))
+
+    def test_support_requires_visible_contact(self):
+        from analysis import support_review
+        run=self.track()
+        self.assertFalse(support_review(run,[],30))
+        run.view_projections=[None]*24
+        self.assertFalse(support_review(run,[(.2,0,6,0,1)],30))
+
+
 class RecoveryTest(unittest.TestCase):
     def test_cycle_and_camera_cut(self):
         from analysis import cycle_step

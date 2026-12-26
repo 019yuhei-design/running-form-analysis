@@ -92,10 +92,10 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% set primary_instant=li or ri or either if not primary_step else none %}
 {% set contact=contacts.get('right_to_left' if use_right else 'left_to_right') %}
 <div style="font-size:13px;font-weight:800;color:#fddc99;margin-bottom:8px">AI参考値・実測ではありません</div>
-{% if not primary_step and a.cycle %}
+{% if a.cycle and (not primary_step or a.cycle.rhythm) %}
 <small>ストライド（1歩の概算）</small>
 <strong>約 <span data-ai-m="{{a.cycle.value}}">{{'%.1f'|format(a.cycle.value)}}</span><em> m</em></strong>
-<p>着地が見えにくいため、左右の脚が入れ替わる間に腰が進んだ距離から推定しました。左右別の着地距離は不明です。</p>
+{% if a.cycle.rhythm %}<p>横向きの{{a.cycle.count}}歩から推定。脚が開くたびに腰が進んだ距離を、カメラの動きを差し引いて計算した代表値です。</p>{% else %}<p>着地が見えにくいため、左右の脚が入れ替わる間に腰が進んだ距離から推定しました。左右別の着地距離は不明です。</p>{% endif %}
 <button type="button" onclick="replay(this,{{a.cycle.start}})">{{a.cycle.start}}〜{{a.cycle.end}}秒を見る</button>
 {% else %}
 <small>ストライド（{{'右足の着地 → 次の左足の着地' if use_right else '左足の着地 → 次の右足の着地'}}）</small>
@@ -105,12 +105,14 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% endif %}
 {% if contact %}{% if contact.view_angle is defined %}<small>真横からのずれ（骨格による推定）約{{contact.view_angle}}°</small>{% endif %}<small style="margin-top:8px">着地を読み取った場面：{{contact.start}}〜{{contact.end}}秒</small>{% if contact.count>1 %}<small>確認した距離の範囲：約<span data-ai-m="{{contact.low}}">{{'%.1f'|format(contact.low)}}</span>〜<span data-ai-m="{{contact.high}}">{{'%.1f'|format(contact.high)}}</span>m</small>{% endif %}<button type="button" onclick="replay(this,{{contact.start}})">着地の場面を見る</button>{% endif %}
 {% if not primary_step and not a.cycle and primary_instant %}<p style="font-size:13px">瞬間の足の開き幅（参考） 約<span data-ai-m="{{primary_instant.value}}">{{'%.1f'|format(primary_instant.value)}}</span>m。着地間の距離は測定できませんでした。</p><button type="button" onclick="replay(this,{{primary_instant.time}})">この瞬間を見る</button>{% endif %}
+{% if not a.cycle or left or right %}
 <div class="opposite"><span>左足の着地 → 右足の着地{% if left %}<br><small>{{'1歩の参考値' if left_contact.get('count')==1 else '接地候補を確認' if left_contact else '概算'}}</small>{% endif %}{% if use_right and left_contact %}<br><small>{{left_contact.start}}〜{{left_contact.end}}秒</small><br><button type="button" onclick="replay(this,{{left_contact.start}})">この1歩を見る</button>{% endif %}</span><b>{% if left %}約 <span data-ai-m="{{left}}">{{'%.1f'|format(left)}}</span> m{% else %}未検出{% endif %}</b></div>
 <div class="opposite"><span>右足の着地 → 左足の着地{% if right %}<br><small>{{'1歩の参考値' if right_contact.get('count')==1 else '接地候補を確認' if right_contact else '概算'}}</small>{% endif %}{% if not use_right and right_contact %}<br><small>{{right_contact.start}}〜{{right_contact.end}}秒</small><br><button type="button" onclick="replay(this,{{right_contact.start}})">この1歩を見る</button>{% endif %}</span><b>{% if right %}約 <span data-ai-m="{{right}}">{{'%.1f'|format(right)}}</span> m{% else %}未検出{% endif %}</b></div>
+{% endif %}
 {% for key,value in a.side_reference.items() %}{% if key not in a.directional and not contacts %}<small style="margin-top:8px">真横に近い区間の参考：{{"左→右" if key=="left_to_right" else "右→左"}} 約<span data-ai-m="{{value}}">{{'%.1f'|format(value)}}</span>m</small>{% endif %}{% endfor %}
 {% if a.stride_uncertain %}<p style="background:#593e29;color:#fff0cb;padding:10px;border-radius:7px;font-size:13px">{% if a.stride_disagreement %}左右の推定値の差が大きく、再確認が必要です。{% else %}片側または両側の接地確認が不足しています。{% endif %}今回の値は参考として扱ってください。</p>{% endif %}
-{% if not left and li and primary_instant != li %}<small>右足が前の瞬間の足幅 約<span data-ai-m="{{li.value}}">{{'%.1f'|format(li.value)}}</span>m</small>{% endif %}
-{% if not right and ri and primary_instant != ri %}<small>左足が前の瞬間の足幅 約<span data-ai-m="{{ri.value}}">{{'%.1f'|format(ri.value)}}</span>m</small>{% endif %}
+{% if not a.cycle and not left and li and primary_instant != li %}<small>右足が前の瞬間の足幅 約<span data-ai-m="{{li.value}}">{{'%.1f'|format(li.value)}}</span>m</small>{% endif %}
+{% if not a.cycle and not right and ri and primary_instant != ri %}<small>左足が前の瞬間の足幅 約<span data-ai-m="{{ri.value}}">{{'%.1f'|format(ri.value)}}</span>m</small>{% endif %}
 <div class="height-calibration" style="border-top:1px solid #44617a;margin-top:14px;padding-top:12px">
 <label style="font-weight:700">身長（cm）で補正する
 <input class="height-input" type="number" min="100" max="230" step="0.1" inputmode="decimal" placeholder="例 165" {% if r.height_cm and r.runners|length==1 and a.model_height %}value="{{r.height_cm}}"{% endif %} {% if not a.model_height %}disabled{% endif %} style="width:100%;margin-top:6px">
@@ -122,7 +124,24 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <div class="metric-tile posture"><small>上体の前傾</small><strong>{{a.posture.label}}</strong><span>{{a.posture.message}}</span></div>
 <div class="metric-tile"><small>追跡できた時間</small><strong>{{a.duration}}<em> 秒</em></strong><span>動画内の分析区間</span></div>
 </div>
-{% if a.directional or a.instant %}<small>AIによる概算です。着地間の推定と瞬間の足の開き幅は区別して表示します。</small>{% else %}<small>{{a.stride_reason}}</small>{% endif %}
+{% if a.support %}
+<section class="tip next support-review">
+<strong>接地チェック｜脚がつぶれて見える？</strong>
+{% set sinking=a.support|selectattr("drop","ge",8)|selectattr("bend","ge",8)|list %}
+<p>{% if sinking|length>=2 %}膝が曲がりながら腰も沈む動きが複数回見えました。{% elif sinking %}膝の曲がりと腰の沈みが重なった場面が1回あります。{% else %}確認できた範囲では、膝の曲がりと腰の沈みが同時に大きくなる動きは目立ちません。{% endif %} 接地で膝が曲がるのは自然です。映像だけで筋力不足や失速の原因は判断できません。</p>
+{% for item in (a.support|sort(attribute='drop',reverse=true))[:4] %}
+<div style="padding:10px 0;border-top:1px solid #90a7ae">
+<b>{{item.time}}〜{{item.end}}秒</b>　腰の沈み 約{{item.drop}}%<br>
+膝は区間の始めから終わりまでに約{{item.extend|abs}}°{{'伸びた' if item.extend>0 else '曲がった' if item.extend<0 else 'の変化'}}
+<button type="button" onclick="replaySupport(this,{{item.time}},{{item.end}})">接地を¼倍速で見る</button>
+</div>
+{% endfor %}
+<small>腰の沈みは画面上の肩から腰までの長さを100%とした目安。膝が8°以上曲がり、同時に腰が8%以上沈んだ場面を見返すための目印です。良し悪しの基準ではありません。接地候補の前後で骨格を追えた部分のみ比較しています。腰が下がった後、次の一歩でスムーズに戻るか見てみよう。</small>
+</section>
+{% elif a.ready %}
+<small>接地チェックには、足が地面につく前後で膝・腰・足首が続けて見える横向きの映像が必要です。</small>
+{% endif %}
+{% if a.directional or a.instant or a.cycle %}<small>AIによる概算です。着地間の推定と瞬間の足の開き幅は区別して表示します。</small>{% else %}<small>{{a.stride_reason}}</small>{% endif %}
 {% if a.ready %}<div class="tip good"><strong>✓ 良い点</strong><p>{{a.tips.good if a.tips else '連続して映った区間が不足しています。'}}</p>{% if a.tips and a.tips.at is not none %}<button type="button" onclick="replay(this,{{a.tips.at}})">この場面を見る</button>{% endif %}</div>
 <div class="tip next"><strong>↗ 次に意識すること</strong><p>{{a.tips.goal if a.tips else '全身が映るように撮影しよう。'}}</p>{% if a.tips and a.tips.check is not none %}<button type="button" onclick="replay(this,{{a.tips.check}})">この場面を見る</button>{% endif %}</div>
 <section class="training">
@@ -255,9 +274,21 @@ function pick(b,index,t){
  const v=card.querySelector('video')
  if(v.hasAttribute('src')){v.pause();v.currentTime=t+.04}
 }
+function replaySupport(b,start,end){
+ const v=b.closest('article').querySelector('video')
+ if(!v.hasAttribute('src'))return
+ replay(b,Math.max(0,start-.2))
+ v.playbackRate=.25
+ const reset=()=>{v.playbackRate=1;v.removeEventListener('timeupdate',check);v.removeEventListener('pause',reset);v.stopSupport=null}
+ const check=()=>{if(v.currentTime>=end+.2){v.pause();reset()}}
+ v.stopSupport=reset
+ v.addEventListener('timeupdate',check)
+ v.addEventListener('pause',reset)
+}
 function replay(b,t){
  const v=b.closest('article').querySelector('video')
  if(!v.hasAttribute('src'))return
+ v.stopSupport?.()
  v.currentTime=t
  v.scrollIntoView({block:'center'})
  v.play().catch(()=>{b.textContent='動画の再生ボタンを押してください'})
