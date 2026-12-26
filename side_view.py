@@ -35,7 +35,7 @@ def pose_inside_region(landmarks,box):
     return abs(center_x-.5)<=w*.65/side+.035 and abs(center_y-.5)<=h*.65/side+.035
 
 
-def estimate(source, boxes, progress, window=None, sample_rate=18):
+def estimate(source, boxes, progress, window=None, sample_rate=18, image_points=None):
     cap = cv2.VideoCapture(str(source))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -69,6 +69,10 @@ def estimate(source, boxes, progress, window=None, sample_rate=18):
                     points = np.array([[p.x, p.y, p.z] for p in landmarks])
                     visible = np.array([p.visibility for p in landmarks])
                     poses.append((points, visible))
+                    if image_points is not None:
+                        xy=np.array([[p.x,p.y] for p in result.pose_landmarks[0]])
+                        x,y,w,h=boxes[i]
+                        image_points[i]=(xy-.5)*max(w,h)*1.65+[x+w/2,y+h/2]
                 else:
                     poses.append(None)
                 if i % 5 == 0:

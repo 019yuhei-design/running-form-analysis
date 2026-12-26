@@ -13,14 +13,15 @@ def output_size(quality):
 
 
 @contextmanager
-def video_encoder(destination,source,fps,quality='fast'):
+def video_encoder(destination,source,fps,quality='fast',audio_range=None):
     ffmpeg=shutil.which('ffmpeg')
     if not ffmpeg:
         raise RuntimeError('MP4変換用のFFmpegが見つかりません。')
     size=output_size(quality)
     width,height=size
+    audio_options=[] if audio_range is None else ['-ss',str(audio_range[0]),'-t',str(audio_range[1])]
     command=[ffmpeg,'-y','-loglevel','error','-f','rawvideo','-pixel_format','bgr24',
-        '-video_size',f'{width}x{height}','-framerate',str(fps),'-i','pipe:0','-i',str(source),
+        '-video_size',f'{width}x{height}','-framerate',str(fps),'-i','pipe:0',*audio_options,'-i',str(source),
         '-map','0:v:0','-map','1:a:0?','-c:v','libx264','-preset','ultrafast' if quality=='fast' else 'superfast',
         '-crf','22','-threads','1','-pix_fmt','yuv420p','-c:a','aac','-movflags','+faststart',str(destination)]
     with tempfile.TemporaryFile() as errors:

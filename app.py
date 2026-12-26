@@ -211,15 +211,15 @@ def run_job(key,item,anchors,mode,reference,quality,trim):
         update_job(key,state='processing',stage='選手を追跡中')
         paths=[]
         window=None
-        if mode=='natural':
+        if mode in ('natural','profile'):
             radius=round(item['fps']*(2 if quality=='fast' else 2.5))
             window=(max(0,reference-radius),min(item['count'],reference+radius+1))
         expected=(window[1]-window[0]) if window else item['count']
         for i,runner in enumerate(anchors):
             update_job(key,stage=f'選手の追跡中 ({i+1}/{len(anchors)})')
             found=track_athlete(item['source'],runner,item['count'],
-                lambda fraction,i=i:update_job(key,progress=round((i+fraction)/len(anchors)*35)),window,mode=='natural' or quality=='fast')
-            if len(found)<max(2,expected*.18) and (mode=='natural' or quality=='fast'):
+                lambda fraction,i=i:update_job(key,progress=round((i+fraction)/len(anchors)*35)),window,mode!='broadcast' or quality=='fast')
+            if len(found)<max(2,expected*.18) and (mode!='broadcast' or quality=='fast'):
                 found=track_athlete(item['source'],runner,item['count'],lambda _:None,window,False)
             if len(found)<max(2,expected*.18):
                 raise ValueError(f'選手 {i+1} を十分に追跡できませんでした。別の時点でも囲んで再試行してください。')
@@ -228,6 +228,12 @@ def run_job(key,item,anchors,mode,reference,quality,trim):
         destination=item['folder']/(key+'.mp4')
         progress=lambda value:update_job(key,progress=min(99,round(35+value*.64)))
         output_mode=mode
+        if mode=='profile':
+            from video_core import profile_section
+            update_job(key,stage='真横に近い場面を探しています')
+            section,paths=profile_section(item['source'],paths,window,progress)
+            update_job(key,stage='走路の傾きを補正して追尾中')
+            export_broadcast(item['source'],destination,paths,lambda p:progress(45+p*.55),quality,section)
         if mode=='natural':
             try:
                 if len(paths)==1:
@@ -277,7 +283,7 @@ def generate():
     try:
         anchors=parse_anchors(data,item)
         mode=data.get('mode','natural')
-        if mode not in ('natural','broadcast'):
+        if mode not in ('natural','broadcast','profile'):
             raise ValueError('出力モードを選んでください。')
         quality=data.get('quality','fast')
         if quality not in ('fast','smooth'):
