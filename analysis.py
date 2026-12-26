@@ -1326,7 +1326,7 @@ def rhythm_step(run,hz):
     values=[abs(row[2]) for row in selected]
     first,last=selected[0][0],selected[-1][1]
     return dict(value=round(float(np.median(values)),2),start=round(times[first],2),
-                end=round(times[last],2),count=len(selected),rhythm=True)
+                end=round(times[last],2),count=len(selected),rhythm=True,seconds=sum(row[3] for row in selected))
 
 
 def push_motion(samples,torso):

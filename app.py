@@ -222,6 +222,15 @@ def analyze():
                         raise ValueError()
                 except ValueError:
                     raise ValueError("トリミングの開始・終了位置を30秒以内で選び直してください。")
+            pb=request.form.get(f"pb{i}","").strip() if not selection else ""
+            if pb:
+                try:
+                    seconds=float(pb)
+                    if not 8<=seconds<=120:
+                        raise ValueError()
+                except ValueError:
+                    raise ValueError("100mの持ちタイムは秒で入力してください。例 11.99")
+                row["pb"]=seconds
             height_text=request.form.get(f"height{i}","").strip() if not selection else ""
             if height_text:
                 try:
