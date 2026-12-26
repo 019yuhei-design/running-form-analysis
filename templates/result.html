@@ -40,7 +40,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 *{box-sizing:border-box}body{background:#0a192b;color:#e4f0f8}.result-card{background:#fff;color:#18334b;border-radius:18px}.container>h1{color:#eff8fc}.container>a{color:#8af1d6}.report-head{display:flex;align-items:baseline;justify-content:space-between;margin:22px 0 8px}.report-head span{font:800 12px Arial;letter-spacing:1.6px;color:#00765e}.metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px}.metric-tile{background:#ecf3f6;padding:14px;border-radius:14px;display:flex;flex-direction:column}.metric-tile.primary{grid-column:1/-1;background:#102c43;color:#e8f5fd}.metric-tile strong{font-size:clamp(28px,6vw,38px);line-height:1.4;letter-spacing:-1px}.metric-tile.posture strong{font-size:19px;line-height:1.5;margin:6px 0}.metric-tile.primary strong{font-size:46px;color:#5ceac6}.metric-tile em{font:normal 17px system-ui}.metric-tile span{font-size:12px;opacity:.85}.tip{padding:13px 15px;border-radius:12px;margin:12px 0}.tip p{margin:5px 0}.tip.good{background:#e5f6ef;color:#13563b}.tip.next{background:#fff3d9;color:#624317}.tip button{font-size:13px;min-height:36px;padding:5px 10px;background:white;color:inherit;border:1px solid currentColor}.features small{font-size:12px}.training{margin:20px 0}.training h3{font-size:21px}.training-note{font-size:13px;color:#526c7c}.training-card{border:1px solid #cbdce5;border-radius:12px;padding:13px;margin:10px 0}.training-card h4{margin:0 0 6px;font-size:18px;color:#006550}.training-card p{margin:7px 0;font-size:14px}.training-card .observation{color:#4e6575}.training-card strong{display:block;margin:8px 0}.training-card .amount{background:#e5f5ed;color:#1a5c41;padding:9px;border-radius:8px;font-weight:700}.training-card .muscles{font-size:12px;color:#436071}.drill-steps{padding-left:1.5rem;margin:10px 0;font-size:14px}.drill-steps li{padding:3px 0}.step-demo{display:flex;align-items:center;gap:8px;padding:16px 8px;color:#16354a}.step-foot{background:#d1ece6;border-radius:50% 50% 38% 38%;padding:5px 11px;text-align:center;font-weight:900;font-size:18px}.step-foot.right{background:#dceafa}.step-line{flex:1;text-align:center;border-bottom:2px solid #00765e;padding:0 4px 6px;font-weight:800;font-size:13px;color:#d4f9ed}.opposite{margin:12px 0 0;padding-top:10px;border-top:1px solid #44617a;font-size:15px;display:flex;justify-content:space-between;gap:8px}.opposite b{color:#5ceac6;font-size:20px}.metric-tile.primary strong{font-size:clamp(27px,8vw,45px)}.metric-tile.primary [data-ai-m]{font-size:inherit;color:inherit;opacity:1}.height-input{color:#16354a;background:#fff}.directional{display:grid;grid-template-columns:1fr 1fr;gap:8px}.directional div{background:#edf3f8;padding:10px;border-radius:8px;font-size:13px}.directional strong{display:block;font-size:17px}
 
 </style>
-{% include 'comparison.html' %}
+{% if request.form.get('analysis_kind') in ('same','two') %}{% include 'comparison.html' %}{% endif %}
 {% for r in results %}
 <article class="result-card"><div class="video-box" data-selection="{{r.selection or ''}}"><h3>{{r.name}}{% if r.selection %}・選択した{{r.selection}}人目{% endif %}</h3>
 {% if r.error %}<p role="alert">{{r.error}}</p>
@@ -126,18 +126,36 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 </details>
 {% endif %}
 {% set pace=a.cycle if a.cycle and a.cycle.rhythm else a.steps %}
-{% if pace %}
-{% set elapsed=pace.seconds if pace.seconds is defined else pace.end-pace.start %}
-{% if elapsed>0 and pace.count>0 %}
-<div class="pb-check" data-pace="{{pace.count/elapsed}}" style="margin:12px 0;padding:12px;background:#123954;border-radius:12px;color:white">
-<b>100mの持ちタイムと比較</b>
-<label>この選手の記録（秒）<input class="pb" type="number" inputmode="decimal" min="8" max="120" step=".01" placeholder="例 11.99" value="{{r.pb if r.pb and r.runners|length==1 else ''}}" style="width:100%"></label>
-{% if r.pb and r.runners|length>1 %}<button type="button" data-pb="{{r.pb}}">この選手に{{r.pb}}秒を使用</button>{% endif %}
-<p role="status" class="pb-result"></p>
-<small>映像の{{pace.count}}歩から計算。100mにはスタートも含むので、中間走の1歩とは差が出ます。等速動画で比較してください。</small>
+{% set elapsed=(pace.seconds if pace.seconds is defined else pace.end-pace.start) if pace else 0 %}
+<div class="pb-check" data-pace="{{pace.count/elapsed if pace and elapsed>0 else 0}}" style="margin:12px 0;padding:12px;background:#123954;border-radius:12px;color:white">
+<b>100m｜目標まであと何秒？</b>
+<label>持ちタイム（秒）<input class="pb" type="number" inputmode="decimal" min="8" max="120" step=".01" placeholder="例 11.99" value="{{r.pb if r.pb and r.runners|length==1 else ''}}" style="width:100%"></label>
+<label>目標タイム（秒）<input class="goal-time" type="number" inputmode="decimal" min="8" max="120" step=".01" placeholder="例 11.80" value="{{r.goal if r.goal and r.runners|length==1 else ''}}" style="width:100%"></label>
+{% if (r.pb or r.goal) and r.runners|length>1 %}<button type="button" data-pb="{{r.pb or ''}}" data-goal="{{r.goal or ''}}">入力したタイムをこの選手に使う</button>{% endif %}
+<p role="status" class="goal-gap" style="color:#65f7cf;font-weight:bold"></p>
+<div class="goal-plan" hidden>
+{% set plans=a.training|selectattr('evidence','defined')|list %}
+{% set early=a.plant|default([],true)|selectattr('landing')|selectattr('landing.ahead')|list %}
+{% if early %}
+<b>まず確認するのは足の戻し方</b>
+<p>足首が腰より大きく前に出て見えた場面が{{early|length}}回あります。足を前に伸ばして距離を稼ごうとせず、軽い走りで膝の下に足を戻す感覚を試そう。</p>
+<button type="button" onclick="freezePlant(this,{{early[0].landing.time}})">接地を確認</button>
+<p>次回は同じ距離のタイムと、足首が前に出た場面の割合を比べよう。</p>
+{% elif plans %}
+{% set plan=plans[0] %}
+<b>優先ポイント　{{plan.title}}</b>
+<p>{{plan.evidence.text}}</p><p>{{plan.cue}} {{plan.amount}}</p>
+<p>次回は{{plan.check}}</p>
+{% if plan.evidence.at is not none %}<button type="button" onclick="replay(this,{{plan.evidence.at}})">この動きを見る</button>{% endif %}
+{% else %}
+<b>次は区間ごとに比べよう</b>
+<p>今回の映像だけでは改善箇所を絞れません。次の計測で30mの通過タイムと100mのタイムを記録し、前回と比べてスタートから30mと残り70mのどちらで差が出たか確認しよう。</p>
+{% endif %}
+<small>この動きだけで何秒短縮できるかは分かりません。練習の効果は同じ条件の区間タイムで確認しましょう。</small>
 </div>
-{% endif %}
-{% endif %}
+<p role="status" class="pb-result"></p>
+{% if pace %}<small>映像の{{pace.count}}歩から計算。100mにはスタートも含むので、中間走の1歩とは差が出ます。等速動画で比較してください。</small>{% endif %}
+</div>
 <div class="height-calibration" style="border-top:1px solid #44617a;margin-top:14px;padding-top:12px">
 <label style="font-weight:700">身長（cm）で補正する
 <input class="height-input" type="number" min="100" max="230" step="0.1" inputmode="decimal" placeholder="例 165" {% if r.height_cm and r.runners|length==1 and a.model_height %}value="{{r.height_cm}}"{% endif %} {% if not a.model_height %}disabled{% endif %} style="width:100%;margin-top:6px">
@@ -267,15 +285,29 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <script>
 document.querySelectorAll('.pb-check').forEach(box=>{
  const input=box.querySelector('.pb'),out=box.querySelector('.pb-result'),pace=Number(box.dataset.pace)
+ const goal=box.querySelector('.goal-time'),gap=box.querySelector('.goal-gap'),plan=box.querySelector('.goal-plan')
+ goal.addEventListener('input',compare)
  function compare(){
-   const sec=input.valueAsNumber
+   const sec=input.valueAsNumber,target=goal.valueAsNumber
+   plan.hidden=true
+   gap.textContent=''
+   if(goal.value){
+     if(!(sec>=8&&sec<=120&&target>=8&&target<=120))gap.textContent='両方のタイムを8〜120秒で入力してください。'
+     else if(target>=sec)gap.textContent='持ちタイムはすでに目標を達成しています。'
+     else{
+       const pct=(sec/target-1)*100
+       gap.textContent='あと'+(sec-target).toFixed(2)+'秒。平均速度を'+(100/sec).toFixed(2)+'から'+(100/target).toFixed(2)+'m/秒へ（約+'+pct.toFixed(2)+'%）。'
+       plan.hidden=false
+     }
+   }
+   if(!(pace>0)){out.textContent='動画のピッチは未確認です。';return}
    out.textContent=sec>=8&&sec<=120?
     '100mの平均速度 '+(100/sec).toFixed(2)+'m/秒 ÷ 動画のピッチ '+pace.toFixed(2)+'歩/秒 → この平均速度なら1歩 約'+(100/sec/pace).toFixed(2)+'m':
     '動画のピッチは毎秒'+pace.toFixed(2)+'歩です。'
  }
  input.addEventListener('input',compare)
  const apply=box.querySelector('[data-pb]')
- if(apply)apply.onclick=()=>{input.value=apply.dataset.pb;compare()}
+ if(apply)apply.onclick=()=>{input.value=apply.dataset.pb;goal.value=apply.dataset.goal;compare()}
  compare()
 })
 document.querySelectorAll('.height-calibration').forEach(box=>{
