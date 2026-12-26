@@ -5,6 +5,35 @@ from analysis import Tracker, coaching
 from app import app
 
 
+class PlantedLegTest(unittest.TestCase):
+    def track(self,d=1):
+        joints=np.zeros((5,33,2))
+        joints[:,23:25,0]=20
+        joints[:,25,:]=[20,20]
+        joints[:,27,:]=[20+12*d,40]
+        joints[3,27,:]=[20+6*d,40]
+        joints[4,27,:]=[20,40]
+        return SimpleNamespace(times=np.arange(5)/30,joints=joints,
+            positions=[(0,0,30)]*5,view_projections=[1]*5,
+            metric_positions=[(i/30,0,.02,0,0) for i in range(5)],
+            ground_samples=[(i/30,0,y,0,5,0,30,d,0) for i,y in enumerate([25,40,40,40,26])])
+
+    def test_airborne_extension_excluded(self):
+        from analysis import planted_leg
+        for d in (-1,1):
+            scene=planted_leg(self.track(d),[(1/30,0,1,0,d)],30)[0]
+            self.assertTrue(scene["landing"]["ahead"])
+            self.assertEqual(scene["release"]["angle"],163)
+            self.assertEqual(scene["release"]["time"],.1)
+
+    def test_missing_takeoff(self):
+        from analysis import planted_leg
+        run=self.track()
+        run.ground_samples[-1]=None
+        self.assertIsNone(planted_leg(run,[(1/30,0,1,0,1)],30)[0]["release"])
+        self.assertFalse(planted_leg(run,[(1/30,0,1,0,1)],10))
+
+
 class SupportMotionTest(unittest.TestCase):
     def test_visible_push(self):
         from analysis import push_motion
@@ -34,6 +63,12 @@ class RhythmTest(unittest.TestCase):
         self.assertEqual((r["count"],r["value"]),(3,1.8))
         run.joints[::2,[27,28]]=run.joints[::2,[28,27]]
         self.assertEqual(rhythm_step(run,30),r)
+
+    def test_rotation_does_not_multiply_distance(self):
+        from analysis import rhythm_step
+        run=self.track()
+        run.view_projections=[.81]*24
+        self.assertEqual(rhythm_step(run,30)["value"],1.8)
 
     def test_no_false_rhythm(self):
         from analysis import rhythm_step

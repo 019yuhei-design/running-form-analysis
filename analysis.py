@@ -237,6 +237,7 @@ class Run:
         self.instant_gaps = []
         self.forward_samples = []
         self.height_samples = []
+        self.height_times = []
         self.view_projections = []
         self.arm_samples = []
         self.arm_times = []
@@ -429,11 +430,21 @@ class Run:
             if rhythm and (not directional or (rhythm["count"]>=3 and len(directional)==1
                                                and sum(c["count"] for c in contacts.values())<=1)):
                 cycle=rhythm
+                local=[h for t,h in zip(self.height_times,self.height_samples)
+                       if cycle["start"]-.005<=t<=cycle["end"]+.005]
+                model_height=estimate_model_height(local) or model_height
                 stride=cycle["value"]
                 method="脚の開閉と腰の移動から推定"
-            elif not directional:
+            elif not directional or (len(directional)==1 and not contacts and not side_reference):
                 cycle=cycle_step(self.metric_positions,self.positions,projections,hz)
-        return dict(support=support,cycle=cycle,launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
+                if cycle and directional:
+                    other=next(iter(directional.values()))
+                    cycle["conflict"]=abs(other-cycle["value"])>.2*max(other,cycle["value"])
+                    directional={}
+                    direction_method={}
+                    stride=None
+                    stride_uncertain=False
+        return dict(plant=planted_leg(self,ground_events,hz),support=support,cycle=cycle,launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
@@ -1296,21 +1307,26 @@ def rhythm_step(run,hz):
         speed=np.diff(x)/np.diff(t)*np.median(scale)
         if np.max(abs(speed))>MAX_STEP_SPEED*1.45 or abs(sum(np.diff(x)))<.85*sum(abs(np.diff(x))):
             continue
-        value=float((x[-1]-x[0])/(t[-1]-t[0])*np.median(scale)*dt/np.median(views))
+        value=float((x[-1]-x[0])/(t[-1]-t[0])*np.median(scale)*dt)
         if not .25<=abs(value)<=min(3,MAX_STEP_SPEED*dt):
             continue
         if (not groups or groups[-1][-1][1]!=a or groups[-1][-1][4]!=segment[0]
                 or abs(value-groups[-1][-1][2])>.3*abs(value)
                 or abs(dt-groups[-1][-1][3])>.26*dt):
             groups.append([])
-        groups[-1].append((a,b,value,dt,segment[0]))
+        groups[-1].append((a,b,value,dt,segment[0],float(np.median(views))))
     best=max(groups,key=len,default=[])
     if len(best)<2:
         return None
     first,last=best[0][0],best[-1][1]
-    values=[abs(v) for _,_,v,_,_ in best]
+    # Torso rotation alone cannot determine the track angle.
+    # Use lateral travel in the most side-on part of the run.
+    side=[row for row in best if row[5]>=.87]
+    selected=side if len(side)>=2 else best
+    values=[abs(row[2]) for row in selected]
+    first,last=selected[0][0],selected[-1][1]
     return dict(value=round(float(np.median(values)),2),start=round(times[first],2),
-                end=round(times[last],2),count=len(best),rhythm=True)
+                end=round(times[last],2),count=len(selected),rhythm=True)
 
 
 def push_motion(samples,torso):
@@ -1335,6 +1351,65 @@ def push_motion(samples,torso):
         rebound=round(100*(samples[low][2]-samples[-1][2])/torso)
     return dict(travel=round(abs(sum(shifts))*unit*100),ms=round(1000*(times[-1]-times[0])),
                 rebound=rebound)
+
+
+def planted_leg(run,events,hz):
+    """Keep one foot and camera segment. Never use an airborne knee angle."""
+    if hz<20:
+        return []
+    scenes=[]
+    for _,side,i,segment,direction in events:
+        def point(k):
+            if k<0 or k>=min(len(run.ground_samples),len(run.view_projections),len(run.joints)):
+                return None
+            f,m=run.ground_samples[k],run.metric_positions[k]
+            if (not f or not m or m[4]!=segment or f[6]<18 or
+                    (run.view_projections[k] or 0)<.72):
+                return None
+            return np.array([m[1]+f[1+2*side],f[8]+f[2+2*side]])
+        anchor=point(i)
+        if anchor is None:
+            continue
+        scale=run.positions[i][2]
+        def planted(k):
+            xy=point(k)
+            if xy is None:
+                return False
+            f=run.ground_samples[k]
+            return (abs(xy[0]-anchor[0])<=.22*scale and abs(xy[1]-anchor[1])<=.17*scale
+                    and f[2+2*side]>=f[4-2*side]-.04*scale)
+        if not planted(i+1):
+            continue
+        a=b=i
+        while a>0 and run.times[i]-run.times[a-1]<=.12 and run.times[a]-run.times[a-1]<1.6/hz and planted(a-1):
+            a-=1
+        while b+1<len(run.times) and run.times[b+1]-run.times[a]<=.24 and run.times[b+1]-run.times[b]<1.6/hz and planted(b+1):
+            b+=1
+        before,after=point(a-1),point(b+1)
+        landing=release=None
+        if (before is not None and run.times[a]-run.times[a-1]<1.6/hz and
+                (anchor[1]-before[1]>.08*scale or (anchor[0]-before[0])*direction>.35*scale)):
+            j=run.joints[a].astype(float)
+            gap=(j[27+side,0]-j[23:25,0].mean())*direction/run.positions[a][2]
+            if abs(gap)<1.35:
+                landing=dict(offset=round(100*gap),ahead=bool(gap>.35),time=round(run.times[a],3))
+        if (after is not None and run.times[b+1]-run.times[b]<1.6/hz and
+                point(b)[1]-after[1]>.13*scale and anchor[1]-after[1]>.17*scale
+                and abs(after[0]-point(b)[0])<.65*scale):
+            angles=[]
+            for k in range(a,b+1):
+                hip,knee,ankle=run.joints[k][[23+side,25+side,27+side]].astype(float)
+                u,v=hip-knee,ankle-knee
+                lens=np.array([np.linalg.norm(u),np.linalg.norm(v)])
+                if min(lens)<.42*scale or max(lens)>1.4*scale:
+                    break
+                angles.append(float(np.degrees(np.arccos(np.clip(u@v/np.prod(lens),-1,1)))))
+            if len(angles)==b-a+1 and min(angles)>=95 and max(abs(np.diff(angles)))<32:
+                release=dict(angle=round(angles[-1]),gain=round(angles[-1]-min(angles)),
+                             time=round(run.times[b],3))
+        if landing or release:
+            scenes.append(dict(landing=landing,release=release))
+    return scenes
 
 
 def support_review(run,events,hz):
@@ -1414,7 +1489,7 @@ def cycle_step(metrics, positions, views, hz):
         shifts=np.diff(arr[:,1])*scale
         if np.max(np.abs(shifts)/np.diff(arr[:,0]))>MAX_STEP_SPEED*1.5 or abs(sum(shifts))<.85*sum(abs(shifts)):
             continue
-        length=abs(sum(shifts))/np.median(angles)
+        length=abs(sum(shifts))
         if .25<=length<=3 and length/dt<=MAX_STEP_SPEED:
             estimates.append((float(length),x[0],y[0]))
     if not estimates:
@@ -1849,6 +1924,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                         height_estimate=model_height_sample(world,poses[index])
                         if height_estimate is not None:
                             run.height_samples.append(height_estimate)
+                            run.height_times.append(run.times[-1])
                         if len(world)>=33 and min(poses[index][k].visibility for k in (27,28))>=.4:
                             a,b=world[27],world[28]
                             gap=math.hypot(a.x-b.x,a.z-b.z)
