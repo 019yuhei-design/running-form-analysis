@@ -16,27 +16,38 @@ from photo_side import reference_image
 from web_encoder import video_encoder, output_size
 
 
-def select_cycle(poses, fps, boxes, hint=None):
+def select_cycle(poses, fps):
     plane, _, _, valid=prepare(poses,fps)
     joints=[11,12,13,14,15,16,23,24,25,26,27,28,31,32]
     points=plane[:,joints]
     points-=points[:,6:8].mean(axis=1,keepdims=True)
     side=np.zeros(len(poses))
+    yaw=np.zeros(len(poses))
     visibility=np.zeros(len(poses))
     for i,pose in enumerate(poses):
         if pose is not None:
             p,vis=pose
             lateral=(p[12]-p[11])+(p[24]-p[23])
-            side[i]=lateral[2]/max(np.linalg.norm(lateral[[0,2]]),.001)
+            span=max(np.linalg.norm(lateral[[0,2]]),.001)
+            side[i]=lateral[2]/span
+            yaw[i]=lateral[0]/span
             visibility[i]=float(np.mean(vis[[11,12,23,24,25,26,27,28,31,32]]))
     detected=np.array([i for i,p in enumerate(poses) if p is not None])
     side=np.interp(np.arange(len(side)),detected,side[detected])
     visibility=np.interp(np.arange(len(visibility)),detected,visibility[detected])
+    yaw=np.interp(np.arange(len(yaw)),detected,yaw[detected])
+    # Estimate the camera angle over several frames to avoid choosing a
+    # single noisy pose as the closest side view.
+    angle=gaussian_filter1d(yaw,max(1,fps*.08))
+    profile_cost=np.abs(angle)+.35*gaussian_filter1d(np.abs(yaw),max(1,fps*.08))
+    profile_cost+=.25*(1-visibility)
+    eligible=detected[(np.abs(side[detected])>=.55)&(visibility[detected]>=.28)]
+    if not len(eligible):
+        raise RuntimeError('真横から映った走りの周期を検出できませんでした。')
     candidates=[]
     for first in detected:
-        endpoints=detected[(detected-first>=max(5,round(fps*.45)))&(detected-first<=round(fps*3.3))]
+        endpoints=detected[(detected-first>=max(5,round(fps*.40)))&(detected-first<=round(fps*1.05))]
         for last in endpoints:
-            period=last-first
             if not valid[first:last+1].all():
                 continue
             section=side[first:last+1]
@@ -48,30 +59,18 @@ def select_cycle(poses, fps, boxes, hint=None):
             clear=float(np.quantile(visibility[first:last+1],.2))
             if clear<.28:
                 continue
+            usable=eligible[(eligible>=first)&(eligible<=last)]
+            if not len(usable):continue
+            peak=usable[np.argmin(profile_cost[usable])]
             error=np.sqrt(np.mean((points[first]-points[last])**2))/100
-            height=1 if boxes is None else min(1,float(np.mean(boxes[first:last+1,3]))/420)
-            proximity=0 if hint is None else abs((first+last)/2-hint)/max(len(poses),1)
-            # A longer matching interval shows more of the actual variation in
-            # the runner's gait before repeating.
-            edge_penalty=1-min(abs(section[0]),abs(section[-1]))
-            angle_variation=float(np.std(section))
-            # The athlete can turn from approaching to receding while the
-            # sideways score stays high. Compare the visible torso at the seam.
-            start_torso=poses[first][0];end_torso=poses[last][0]
-            start_axis=start_torso[12]-start_torso[11]
-            end_axis=end_torso[12]-end_torso[11]
-            turn=abs(start_axis[0]/max(np.linalg.norm(start_axis),.001)-end_axis[0]/max(np.linalg.norm(end_axis),.001))
-            # Prioritize matching body positions at the loop boundary. A long
-            # interval with mismatched leg positions creates a visible jump.
-            duration=period/fps
-            # Reward longer real sequences only when both ends have a
-            # compatible stride. Do not trade a visible jump for extra time.
-            length_bonus=.32*min(duration,3.2)*max(0,1-error/.55)
-            score=1.45*error+.85*(1-profile)+.30*edge_penalty+.30*angle_variation+.35*turn+.55*(1-clear)+.30*(1-height)+.4*proximity-length_bonus
-            candidates.append((score,first,last))
+            turn=abs(angle[first]-angle[last])
+            center_error=abs((first+last)/2-peak)/fps
+            sideways=float(np.mean(profile_cost[first:last+1]))
+            score=1.45*error+1.1*sideways+.7*turn+.65*center_error+.4*(1-clear)
+            candidates.append((profile_cost[peak],score,first,last))
     if not candidates:
         raise RuntimeError('真横から映った走りの周期を検出できませんでした。')
-    _,first,last=min(candidates)
+    _,_,first,last=min(candidates)
     return first,last
 
 
@@ -250,14 +249,14 @@ def find_cycle(source,boxes,progress,hint=None,quality='fast'):
     sample_rate=15 if quality=='fast' else 30
     poses,fps=estimate(source,boxes,progress,window,sample_rate)
     try:
-        first,last=select_cycle(poses,fps,boxes,hint)
+        first,last=select_cycle(poses,fps)
     except (RuntimeError,ValueError):
         if window is None or window==(0,count):
             raise
         if quality=='fast':
             raise RuntimeError('横から映っている場面で選手を選び直してください。')
         poses,fps=estimate(source,boxes,progress,sample_rate=sample_rate)
-        first,last=select_cycle(poses,fps,boxes,hint)
+        first,last=select_cycle(poses,fps)
     return first,last,fps,count
 
 
@@ -356,7 +355,7 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
                     samples[index]=(photo,isolate_runner(alpha,p),hip,np.linalg.norm(hip-shoulder),np.max(p[[27,28,29,30,31,32],1]),p[[29,30,31,32]],facing)
                 if index%5==0:progress(70*(index-start+1)/max(1,end-start))
     finally:cap.release()
-    try:first,last=select_cycle(poses,fps,boxes,hint)
+    try:first,last=select_cycle(poses,fps)
     except (ValueError,RuntimeError) as exc:
         if quality=='smooth':
             first,last,fps,count=find_cycle(source,boxes,progress,hint,quality)
