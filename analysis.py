@@ -423,9 +423,17 @@ class Run:
                                     arm_times=self.arm_times,elbow_samples=self.elbow_samples if condition!="other" else ())
         model_height = estimate_model_height(self.height_samples)
         cycle = None
-        if not directional and condition!="other":
-            cycle=cycle_step(self.metric_positions,self.positions,projections,hz)
-        return dict(cycle=cycle,launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
+        support=support_review(self,ground_events,hz)
+        if condition!="other":
+            rhythm=rhythm_step(self,hz)
+            if rhythm and (not directional or (rhythm["count"]>=3 and len(directional)==1
+                                               and sum(c["count"] for c in contacts.values())<=1)):
+                cycle=rhythm
+                stride=cycle["value"]
+                method="脚の開閉と腰の移動から推定"
+            elif not directional:
+                cycle=cycle_step(self.metric_positions,self.positions,projections,hz)
+        return dict(support=support,cycle=cycle,launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
@@ -1256,6 +1264,98 @@ def pose_metres_per_pixel(world, xy, pose=None):
     return median
 
 
+def rhythm_step(run,hz):
+    """Match repeated leg peaks without trusting the left/right pose labels."""
+    if hz<18 or not run.view_projections or len(run.metric_positions)!=len(run.joints):
+        return None
+    times=run.times
+    gap=[abs(float(j[27,0])-j[28,0])/max(1,p[2]) for j,p in zip(run.joints,run.positions)]
+    peaks=[]
+    for i in range(1,len(gap)-1):
+        if gap[i]<.85 or gap[i]<max(gap[i-1],gap[i+1]) or run.positions[i][2]<16:
+            continue
+        if peaks and times[i]-times[peaks[-1]]<.13:
+            if gap[i]>gap[peaks[-1]]:
+                peaks[-1]=i
+        else:
+            peaks.append(i)
+    groups=[]
+    for a,b in zip(peaks,peaks[1:]):
+        dt=times[b]-times[a]
+        if not .155<=dt<=.4 or min(gap[a:b])>.52 or max(np.diff(times[a:b+1]))>1.8/hz:
+            continue
+        rows=[m for m in run.metric_positions[a:b+1] if m is not None]
+        views=[v for v in run.view_projections[a:b+1] if v is not None]
+        if len(rows)<max(4,.55*(b-a+1)) or len(views)<3 or np.median(views)<.78:
+            continue
+        if np.median([p[4] for p in run.positions[a:b+1]])>.43:
+            continue
+        t,x,scale,_,segment=np.array(rows).T
+        if np.ptp(segment) or t[-1]-t[0]<dt*.6 or np.ptp(scale)>.42*np.median(scale):
+            continue
+        speed=np.diff(x)/np.diff(t)*np.median(scale)
+        if np.max(abs(speed))>MAX_STEP_SPEED*1.45 or abs(sum(np.diff(x)))<.85*sum(abs(np.diff(x))):
+            continue
+        value=float((x[-1]-x[0])/(t[-1]-t[0])*np.median(scale)*dt/np.median(views))
+        if not .25<=abs(value)<=min(3,MAX_STEP_SPEED*dt):
+            continue
+        if (not groups or groups[-1][-1][1]!=a or groups[-1][-1][4]!=segment[0]
+                or abs(value-groups[-1][-1][2])>.3*abs(value)
+                or abs(dt-groups[-1][-1][3])>.26*dt):
+            groups.append([])
+        groups[-1].append((a,b,value,dt,segment[0]))
+    best=max(groups,key=len,default=[])
+    if len(best)<2:
+        return None
+    first,last=best[0][0],best[-1][1]
+    values=[abs(v) for _,_,v,_,_ in best]
+    return dict(value=round(float(np.median(values)),2),start=round(times[first],2),
+                end=round(times[last],2),count=len(best),rhythm=True)
+
+
+def support_review(run,events,hz):
+    """Describe paired changes during a visible support, without diagnosing strength."""
+    if hz<20:
+        return None
+    observations=[]
+    for t,side,i,segment,_ in events:
+        if i>=min(len(run.joints),len(run.view_projections)) or (run.view_projections[i] or 0)<.75:
+            continue
+        samples=[]
+        for k in range(max(0,i-round(hz*.07)),min(len(run.times),i+round(hz*.08)+1)):
+            f=run.ground_samples[k]
+            m=run.metric_positions[k]
+            if f is None or m is None or m[4]!=segment or f[6]<18 or abs(run.times[k]-t)>.085:
+                continue
+            if f[2+2*side]<f[4-2*side]-.04*f[6]:
+                continue
+            hip,knee,ankle=run.joints[k][[23+side,25+side,27+side]].astype(float)
+            u,v=hip-knee,ankle-knee
+            lengths=np.array([np.linalg.norm(u),np.linalg.norm(v)])
+            if min(lengths)<.42*f[6] or max(lengths)>1.4*f[6]:
+                continue
+            angle=float(np.degrees(np.arccos(np.clip(u@v/np.prod(lengths),-1,1))))
+            if not 95<=angle<=180:
+                continue
+            foot=m[1]+f[1+2*side]
+            if abs(foot-run.metric_positions[i][1]-run.ground_samples[i][1+2*side])*m[2]>.14:
+                continue
+            samples.append((run.times[k],angle,f[8],lengths))
+        if len(samples)<3 or max(np.diff([s[0] for s in samples]))>2.1/hz:
+            continue
+        if np.any(np.ptp([s[3] for s in samples],axis=0)>.22*run.positions[i][2]):
+            continue
+        first=samples[0]
+        bottom=max(samples[1:],key=lambda s:s[2])
+        drop=max(0,(bottom[2]-first[2])/run.positions[i][2])
+        bend=first[1]-bottom[1]
+        if drop>.32 or abs(bend)>40:
+            continue
+        observations.append(dict(time=round(first[0],2),drop=round(100*drop),bend=round(bend),
+                                 end=round(samples[-1][0],2),extend=round(samples[-1][1]-first[1])))
+    return observations
+
+
 def cycle_step(metrics, positions, views, hz):
     """Estimate travel between alternating leg extensions, not landing locations."""
     if hz < 12:
@@ -1484,7 +1584,7 @@ def track_frame(runs,poses,frame,t,group):
 
 def retry_side_window(run,entry,path,start,hz,condition,deadline,region):
     """Recheck one promising interval without replacing the original tracking."""
-    if entry["directional"] or condition=="other" or len(run.times)<hz or deadline-time.monotonic()<15:
+    if entry["directional"] or (entry.get("cycle") or {}).get("rhythm") or condition=="other" or len(run.times)<hz or deadline-time.monotonic()<15:
         return
     times=np.array(run.times)
     quality=np.array([float(p[4]<.68 and p[2]>=18)*(v or 0)
@@ -1529,6 +1629,8 @@ def check_side_window(run,entry,path,start,offset,hz,condition,deadline,region):
         if entry.get("cycle") or not measured.get("cycle"):
             return
         entry["cycle"]=dict(measured["cycle"])
+        if entry["cycle"].get("rhythm"):
+            entry["auto_stride"]=entry["cycle"]["value"]
         for key in ("start","end"):
             entry["cycle"][key]=round(entry["cycle"][key]+offset,2)
         entry["retry_window"]=round(offset,2)
