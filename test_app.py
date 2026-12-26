@@ -5,6 +5,20 @@ from analysis import Tracker, coaching
 from app import app
 
 
+class SupportMotionTest(unittest.TestCase):
+    def test_visible_push(self):
+        from analysis import push_motion
+        for sign in [-1,1]:
+            rows=[(i*.04,150,y,None,sign*i*15,1,.02) for i,y in enumerate([20,25,22])]
+            self.assertEqual(push_motion(rows,50),dict(travel=60,ms=80,rebound=6))
+
+    def test_unstable_foot(self):
+        from analysis import push_motion
+        rows=[(i*.04,150,20,None,i*15,i*10,.02) for i in range(3)]
+        self.assertIsNone(push_motion(rows,50))
+        self.assertIsNone(push_motion(rows[:2],50))
+
+
 class RhythmTest(unittest.TestCase):
     def track(self):
         joints=np.zeros((24,33,2))

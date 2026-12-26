@@ -126,17 +126,22 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 </div>
 {% if a.support %}
 <section class="tip next support-review">
-<strong>接地チェック｜脚がつぶれて見える？</strong>
+<strong>接地チェック｜踏ん張りと地面の押し方</strong>
+<p>足が地面に残っている間に、腰がどれだけ前に進み、沈んだ後に戻るかを見てみよう。動画だけでは地面を押す力の強さは測れません。</p>
 {% set sinking=a.support|selectattr("drop","ge",8)|selectattr("bend","ge",8)|list %}
 <p>{% if sinking|length>=2 %}膝が曲がりながら腰も沈む動きが複数回見えました。{% elif sinking %}膝の曲がりと腰の沈みが重なった場面が1回あります。{% else %}確認できた範囲では、膝の曲がりと腰の沈みが同時に大きくなる動きは目立ちません。{% endif %} 接地で膝が曲がるのは自然です。映像だけで筋力不足や失速の原因は判断できません。</p>
 {% for item in (a.support|sort(attribute='drop',reverse=true))[:4] %}
 <div style="padding:10px 0;border-top:1px solid #90a7ae">
 <b>{{item.time}}〜{{item.end}}秒</b>　腰の沈み 約{{item.drop}}%<br>
 膝は区間の始めから終わりまでに約{{item.extend|abs}}°{{'伸びた' if item.extend>0 else '曲がった' if item.extend<0 else 'の変化'}}
+{% if item.push %}
+<p><b>足が安定して見えた{{item.push.ms}}ミリ秒間</b>に、腰が画面上の進行方向へ約<span class="push-cm">{{item.push.travel}}</span>cm移動。</p>
+{% if item.push.rebound is not none %}<p>腰が最も低い位置から胴の長さの約{{item.push.rebound}}%上がりました。</p>{% endif %}
+{% endif %}
 <button type="button" onclick="replaySupport(this,{{item.time}},{{item.end}})">接地を¼倍速で見る</button>
 </div>
 {% endfor %}
-<small>腰の沈みは画面上の肩から腰までの長さを100%とした目安。膝が8°以上曲がり、同時に腰が8%以上沈んだ場面を見返すための目印です。良し悪しの基準ではありません。接地候補の前後で骨格を追えた部分のみ比較しています。腰が下がった後、次の一歩でスムーズに戻るか見てみよう。</small>
+<small>移動距離は身長補正前の参考値です。表示時間は確認できた部分だけで、接地時間全体とは限りません。腰の沈みは画面上の肩から腰までの長さを100%とした目安。膝が8°以上曲がり、同時に腰が8%以上沈んだ場面を見返すための目印です。良し悪しの基準ではありません。接地候補の前後で骨格を追えた部分のみ比較しています。腰が下がった後、次の一歩でスムーズに戻るか見てみよう。</small>
 </section>
 {% elif a.ready %}
 <small>接地チェックには、足が地面につく前後で膝・腰・足首が続けて見える横向きの映像が必要です。</small>
