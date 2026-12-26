@@ -75,6 +75,34 @@ def select_cycle(poses, fps, boxes, hint=None):
     return first,last
 
 
+def isolate_runner(alpha, points):
+    """Restrict the segmentation to the selected body and its limbs."""
+    hip=points[[23,24]].mean(axis=0)
+    shoulder=points[[11,12]].mean(axis=0)
+    torso=float(np.linalg.norm(hip-shoulder))
+    if torso<12:return alpha
+    support=np.zeros_like(alpha)
+    joints=np.rint(points).astype(np.int32)
+    for chain,radius in [((11,13,15,19),.24),((12,14,16,20),.24),
+                         ((23,25,27,29,31),.29),((24,26,28,30,32),.29),
+                         ((11,12,24,23,11),.34)]:
+        cv2.polylines(support,[joints[list(chain)]],False,255,max(3,round(2*torso*radius)))
+    cv2.line(support,tuple(np.rint(hip).astype(int)),tuple(np.rint(shoulder).astype(int)),255,round(torso*.94))
+    cv2.circle(support,tuple(joints[0]),round(torso*.56),255,-1)
+    cv2.line(support,tuple(joints[0]),tuple(np.rint(shoulder).astype(int)),255,round(torso*.64))
+    clipped=cv2.bitwise_and(alpha,support)
+    # Small detached patches such as a second head should never be copied.
+    count,labels,stats,_=cv2.connectedComponentsWithStats((clipped>38).astype(np.uint8))
+    keep=np.zeros(count,dtype=bool)
+    for x,y in joints[[0,11,12,13,14,15,16,23,24,25,26,27,28,31,32]]:
+        r=max(2,round(torso*.09))
+        patch=labels[max(0,y-r):max(0,y+r+1),max(0,x-r):max(0,x+r+1)]
+        keep[np.unique(patch)]=True
+    keep[0]=False
+    keep &= stats[:,cv2.CC_STAT_AREA]>=max(8,torso**2*.003)
+    return np.where(keep[labels],clipped,0).astype(np.uint8)
+
+
 def cutouts(source,boxes,first,last,fps,compact=False,sample_rate=18):
     cap=cv2.VideoCapture(str(source))
     cap.set(cv2.CAP_PROP_POS_FRAMES,first)
@@ -105,7 +133,7 @@ def cutouts(source,boxes,first,last,fps,compact=False,sample_rate=18):
                 torso=np.linalg.norm(hip-shoulder)
                 foot=np.max(p[[27,28,29,30,31,32],1])
                 facing=p[0,0]-np.mean(p[[7,8],0])
-                samples.append((photo,alpha,hip,torso,foot,p[[29,30,31,32]],facing))
+                samples.append((photo,isolate_runner(alpha,p),hip,torso,foot,p[[29,30,31,32]],facing))
     finally:
         cap.release()
     return finish_cutouts(samples,first,last,fps,compact)
@@ -325,7 +353,7 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
                     hip=(p[23]+p[24])/2;shoulder=(p[11]+p[12])/2
                     alpha=np.uint8(np.clip(result.segmentation_masks[0].numpy_view().copy().squeeze(),0,1)*255)
                     facing=p[0,0]-np.mean(p[[7,8],0])
-                    samples[index]=(photo,alpha,hip,np.linalg.norm(hip-shoulder),np.max(p[[27,28,29,30,31,32],1]),p[[29,30,31,32]],facing)
+                    samples[index]=(photo,isolate_runner(alpha,p),hip,np.linalg.norm(hip-shoulder),np.max(p[[27,28,29,30,31,32],1]),p[[29,30,31,32]],facing)
                 if index%5==0:progress(70*(index-start+1)/max(1,end-start))
     finally:cap.release()
     try:first,last=select_cycle(poses,fps,boxes,hint)

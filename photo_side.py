@@ -53,14 +53,20 @@ def repair_background(source,index,original,mask,boxes):
     mask=mask.copy()
     # Background must contain no runners, even when the user selected only
     # one of them. Detect the other people in the reference image once.
+    crowded=False
     try:
         from people import detect_people
-        for person in detect_people(original,thorough=False):
+        people=detect_people(original,thorough=False)
+        crowded=len(people)>1
+        for person in people:
             x,y,w,h=person['box'];margin=max(10,round(w*.12))
             cv2.rectangle(mask,(max(0,round(x-margin)),max(0,round(y-margin))),
                 (min(width-1,round(x+w+margin)),min(height-1,round(y+h+margin))),255,-1)
     except Exception:
-        pass
+        crowded=True
+    if boxes is not None:
+        x,y,w,h=boxes[index]
+        cv2.rectangle(mask,(round(x-w*.15),round(y-h*.1)),(round(x+w*1.15),round(y+h*1.1)),255,-1)
     # A dark pillar or a black camera margin can occupy an entire column.
     # Remove it rather than copying it into every repeated background tile.
     gray=cv2.cvtColor(original,cv2.COLOR_BGR2GRAY)
@@ -101,7 +107,10 @@ def repair_background(source,index,original,mask,boxes):
     # A heavily obstructed source is not safe to stitch from isolated
     # patches: partially visible runners could remain. Use the original
     # colours and horizontal lane geometry instead of those fragments.
-    if obstructed:
+    # A missed runner can be visible in an otherwise clean-looking strip.
+    # On a crowded track, use the surface profile rather than raw strips.
+    surface=(hsv[:,:,1]>45)&((hsv[:,:,0]<18)|(hsv[:,:,0]>165))
+    if obstructed or crowded or np.mean(surface[round(height*.43):])>.42:
         return track_fallback(original,mask)
     occupied=np.any(mask>0,axis=0)
     columns=np.flatnonzero(occupied)
@@ -140,49 +149,8 @@ def repair_background(source,index,original,mask,boxes):
     # black pillar or another athlete repeatedly passing through the scene.
     if np.mean(occupied)>.82:
         return track_fallback(original,mask)
-    remaining=mask.copy()
-    background=original.copy()
-    if boxes is not None:
-        feature=cv2.SIFT_create(nfeatures=2500)
-        keys,descriptors=feature.detectAndCompute(cv2.cvtColor(original,cv2.COLOR_BGR2GRAY),255-mask)
-        cap=cv2.VideoCapture(str(source))
-        try:
-            for delta in (-18,18,-34,34,-50,50):
-                i=index+delta
-                if not 0<=i<len(boxes) or descriptors is None:
-                    continue
-                cap.set(cv2.CAP_PROP_POS_FRAMES,i)
-                ok,donor=cap.read()
-                if not ok:
-                    continue
-                donor_mask=np.full(mask.shape,255,np.uint8)
-                x,y,w,h=boxes[i]
-                cv2.rectangle(donor_mask,(round(x-12),round(y-12)),(round(x+w+12),round(y+h+12)),0,-1)
-                other_keys,other_desc=feature.detectAndCompute(cv2.cvtColor(donor,cv2.COLOR_BGR2GRAY),donor_mask)
-                if other_desc is None or len(other_desc)<8:
-                    continue
-                matches=cv2.BFMatcher().knnMatch(other_desc,descriptors,k=2)
-                good=[pair[0] for pair in matches if len(pair)==2 and pair[0].distance<.72*pair[1].distance]
-                if len(good)<12:
-                    continue
-                a=np.float32([other_keys[m.queryIdx].pt for m in good])
-                b=np.float32([keys[m.trainIdx].pt for m in good])
-                matrix,inliers=cv2.findHomography(a,b,cv2.RANSAC,3)
-                if matrix is None or np.count_nonzero(inliers)<12:
-                    continue
-                size=(original.shape[1],original.shape[0])
-                aligned=cv2.warpPerspective(donor,matrix,size)
-                valid=cv2.warpPerspective(donor_mask,matrix,size,flags=cv2.INTER_NEAREST)>250
-                replace=(remaining>0)&valid
-                background[replace]=aligned[replace]
-                remaining[replace]=0
-                if not remaining.any():
-                    break
-        finally:
-            cap.release()
-    if remaining.any():
-        background=cv2.inpaint(background,remaining,7,cv2.INPAINT_TELEA)
-    return background
+    # Never paste an unverified donor frame into the scrolling background.
+    return track_fallback(original,mask)
 
 
 def track_fallback(frame,mask):
