@@ -95,7 +95,7 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.cycle and (not primary_step or a.cycle.rhythm) %}
 <small>ストライド（1歩の概算）</small>
 <strong>約 <span data-ai-m="{{a.cycle.value}}">{{'%.1f'|format(a.cycle.value)}}</span><em> m</em></strong>
-{% if a.cycle.rhythm %}<p>横向きの{{a.cycle.count}}歩から推定。脚が開くたびに腰が進んだ距離を、カメラの動きを差し引いて計算した代表値です。</p>{% else %}<p>着地が見えにくいため、左右の脚が入れ替わる間に腰が進んだ距離から推定しました。左右別の着地距離は不明です。</p>{% endif %}
+{% if a.cycle.rhythm %}<p>横向きの{{a.cycle.count}}歩から推定。カメラの動きを差し引いた腰の横移動の中央値です。斜めからの撮影では短く映ることがあります。</p>{% else %}<p>{% if a.cycle.conflict %}別の計算方法と差が大きく、誤差に注意してください。{% endif %}左右の脚が入れ替わる間の腰の横移動から推定しました。左右別の着地距離は不明です。</p>{% endif %}
 <button type="button" onclick="replay(this,{{a.cycle.start}})">{{a.cycle.start}}〜{{a.cycle.end}}秒を見る</button>
 {% else %}
 <small>ストライド（{{'右足の着地 → 次の左足の着地' if use_right else '左足の着地 → 次の右足の着地'}}）</small>
@@ -113,6 +113,18 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if a.stride_uncertain %}<p style="background:#593e29;color:#fff0cb;padding:10px;border-radius:7px;font-size:13px">{% if a.stride_disagreement %}左右の推定値の差が大きく、再確認が必要です。{% else %}片側または両側の接地確認が不足しています。{% endif %}今回の値は参考として扱ってください。</p>{% endif %}
 {% if not a.cycle and not left and li and primary_instant != li %}<small>右足が前の瞬間の足幅 約<span data-ai-m="{{li.value}}">{{'%.1f'|format(li.value)}}</span>m</small>{% endif %}
 {% if not a.cycle and not right and ri and primary_instant != ri %}<small>左足が前の瞬間の足幅 約<span data-ai-m="{{ri.value}}">{{'%.1f'|format(ri.value)}}</span>m</small>{% endif %}
+{% if a.cycle and a.cycle.rhythm and a.model_height %}
+<details class="personal-step" data-base="{{a.cycle.value}}">
+<summary>実測を使って次の動画にも生かす</summary>
+<p>身長を入力し、同じ選手・同じ撮影条件のメモを決めてください。次回は同じメモで補正例を表示できます。</p>
+<label>選手と撮影条件のメモ（本名不要）<input class="profile" maxlength="40" placeholder="例 A・真横"></label>
+<label>この区間で実測した平均1歩（m）<input class="actual" type="number" inputmode="decimal" min=".1" max="4" step=".01"></label>
+<button type="button" class="learn">実測を記録</button>
+<button type="button" class="forget">このメモの記録を消す</button>
+<p role="status" class="learned"></p>
+<small>このブラウザにメモと補正倍率を最大9回分保存。直近の倍率の中央値で計算します。共有端末では他の人も見られます。補正例は元の解析記録には反映しません。</small>
+</details>
+{% endif %}
 <div class="height-calibration" style="border-top:1px solid #44617a;margin-top:14px;padding-top:12px">
 <label style="font-weight:700">身長（cm）で補正する
 <input class="height-input" type="number" min="100" max="230" step="0.1" inputmode="decimal" placeholder="例 165" {% if r.height_cm and r.runners|length==1 and a.model_height %}value="{{r.height_cm}}"{% endif %} {% if not a.model_height %}disabled{% endif %} style="width:100%;margin-top:6px">
@@ -124,6 +136,33 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 <div class="metric-tile posture"><small>上体の前傾</small><strong>{{a.posture.label}}</strong><span>{{a.posture.message}}</span></div>
 <div class="metric-tile"><small>追跡できた時間</small><strong>{{a.duration}}<em> 秒</em></strong><span>動画内の分析区間</span></div>
 </div>
+{% if a.plant %}
+<section class="tip next plant-review">
+{% set landings=a.plant|selectattr('landing')|list %}
+{% set releases=a.plant|selectattr('release')|list %}
+<strong>① 足を前に出しすぎていない？</strong>
+{% if landings %}
+{% set ahead=landings|selectattr('landing.ahead')|list %}
+<p>接地候補{{landings|length}}回のうち{{ahead|length}}回で、足首が腰より大きく前に出て見えました。</p>
+{% for scene in (landings|sort(attribute='landing.offset',reverse=true))[:3] %}
+{% set step=scene.landing %}
+<button type="button" onclick="freezePlant(this,{{step.time}})">{{'%.2f'|format(step.time)}}秒で停止</button>
+腰の{{'前' if step.offset>0 else '後ろ' if step.offset<0 else '真下'}}{% if step.offset %}（胴の長さの{{step.offset|abs}}%）{% endif %}<br>
+{% endfor %}
+<small>肩から腰の長さの35%を超えて前に出た場面を見返す目安です。ブレーキがかかったかは映像だけでは分かりません。</small>
+{% else %}<p>足が着く直前を確認できず、接地位置は判定できません。</p>{% endif %}
+<p><strong>② 足が離れる直前の膝は？</strong></p>
+{% if releases %}
+{% for scene in releases[:3] %}
+{% set leg=scene.release %}
+<button type="button" onclick="freezePlant(this,{{leg.time}})">{{'%.2f'|format(leg.time)}}秒で停止</button>
+<b>約{{leg.angle}}°</b>（曲がりが約{{180-leg.angle}}°残る）<br>
+<small>接地中に確認できた最も曲がった位置から約{{leg.gain}}°伸びました。</small><br>
+{% endfor %}
+<small>180°がまっすぐな状態です。足が浮いた後の角度は除外しています。180°を目標に膝を伸ばし切る必要はありません。</small>
+{% else %}<p>足が地面を離れる瞬間を確認できません。</p>{% endif %}
+</section>
+{% elif a.ready %}<small>接地位置と離地直前の膝を調べるには、靴と腰が横から続けて見える区間を選んでください。</small>{% endif %}
 {% if a.support %}
 <section class="tip next support-review">
 <strong>接地チェック｜踏ん張りと地面の押し方</strong>
@@ -247,6 +286,34 @@ document.querySelectorAll('.height-calibration').forEach(box=>{
    })
    input.value=apply.dataset.height;input.dataset.preheight='true';update()
  })
+ const personal=card.querySelector('.personal-step')
+ if(personal){
+   const name=personal.querySelector('.profile'),actual=personal.querySelector('.actual'),out=personal.querySelector('.learned')
+   function refresh(action){
+     const height=input.valueAsNumber,ratio=height/100/model
+     if(!name.value.trim()){out.textContent='メモを入力してください。';return}
+     const key='sprint:rhythm:v1:'+name.value.trim()
+     try{
+       if(action==='forget'){localStorage.removeItem(key);out.textContent='削除しました。';return}
+       if(!(height>=100&&height<=230&&ratio>=.65&&ratio<=1.5)){out.textContent='身長を確認してください。';return}
+       const base=Number(personal.dataset.base)*ratio
+       let records=JSON.parse(localStorage.getItem(key)||'[]').filter(x=>x>=.65&&x<=1.5)
+       if(action==='learn'){
+         const factor=actual.valueAsNumber/base
+         if(!(factor>=.65&&factor<=1.5&&actual.valueAsNumber<=4)){out.textContent='同じ区間の平均1歩をメートルで確認してください。';return}
+         records=[...records,factor].slice(-9)
+         localStorage.setItem(key,JSON.stringify(records))
+         actual.value=''
+       }
+       const n=records.length
+       records.sort((a,b)=>a-b)
+       out.textContent=n?'実測'+n+'件で補正した参考例 約'+(base*(records[Math.floor((n-1)/2)]+records[Math.floor(n/2)])/2).toFixed(2)+'m':'記録はまだありません。'
+     }catch{out.textContent='ブラウザの記録を利用できません。'}
+   }
+   for(const field of [name,input])field.addEventListener('input',()=>refresh())
+   personal.querySelector('.learn').onclick=()=>refresh('learn')
+   personal.querySelector('.forget').onclick=()=>refresh('forget')
+ }
  if(input.value)update()
 })
 document.querySelectorAll('.stride').forEach(box=>{
@@ -278,6 +345,14 @@ function pick(b,index,t){
  card.querySelectorAll('.picker button').forEach(p=>p.setAttribute('aria-pressed',String(b===p)))
  const v=card.querySelector('video')
  if(v.hasAttribute('src')){v.pause();v.currentTime=t+.04}
+}
+function freezePlant(b,t){
+ const v=b.closest('article').querySelector('video')
+ if(!v.hasAttribute('src'))return
+ v.stopSupport?.()
+ v.pause()
+ v.currentTime=t+.008
+ v.scrollIntoView({block:'center'})
 }
 function replaySupport(b,start,end){
  const v=b.closest('article').querySelector('video')
