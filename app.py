@@ -231,6 +231,15 @@ def analyze():
                 except ValueError:
                     raise ValueError("100mの持ちタイムは秒で入力してください。例 11.99")
                 row["pb"]=seconds
+            goal=request.form.get(f"goal{i}","").strip() if not selection else ""
+            if goal:
+                try:
+                    goal_seconds=float(goal)
+                    if not 8<=goal_seconds<=120:
+                        raise ValueError()
+                except ValueError:
+                    raise ValueError("100mの目標タイムは秒で入力してください。例 11.80")
+                row["goal"]=goal_seconds
             height_text=request.form.get(f"height{i}","").strip() if not selection else ""
             if height_text:
                 try:

@@ -169,12 +169,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         self.assertEqual(analyze.call_count,2)
         self.assertTrue(analyze.call_args.kwargs["high_res"])
-    def test_comparison_template_renders_when_analysis_fails(self):
+    def test_only_explicit_comparison_modes_render_comparison(self):
         from flask import render_template
-        with app.test_request_context('/analyze'):
-            html = render_template('result.html', results=[dict(name='sample.mp4', error='解析できません。')])
-        self.assertIn('id="comparison"', html)
-        self.assertIn('解析できません。', html)
+        for mode in ('analysis','same','two','',None):
+            data={'analysis_kind':mode} if mode else {}
+            with self.subTest(mode=mode), app.test_request_context('/analyze',method='POST',data=data):
+                html=render_template('result.html',results=[dict(name='sample.mp4',error='解析できません。')])
+                self.assertEqual('id="comparison"' in html,mode in ('same','two'))
+                self.assertIn('解析できません。',html)
 
     def test_track(self):
         frame = np.zeros((200,200,3),np.uint8)
