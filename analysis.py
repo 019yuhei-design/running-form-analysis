@@ -1313,6 +1313,30 @@ def rhythm_step(run,hz):
                 end=round(times[last],2),count=len(best),rhythm=True)
 
 
+def push_motion(samples,torso):
+    """Visible support motion only. No inference of force or power."""
+    if len(samples)<3 or torso<=0:
+        return None
+    times,hip,foot,scale=np.array([(s[0],s[4],s[5],s[6]) for s in samples]).T
+    dt=np.diff(times)
+    if np.any(dt<=0) or times[-1]-times[0]<.05 or np.min(scale)<=0:
+        return None
+    unit=float(np.median(scale))
+    if np.ptp(scale)>.3*unit or np.ptp(foot)*unit>.12:
+        return None
+    shifts=np.diff(hip)
+    if abs(sum(shifts))<.85*sum(abs(shifts)) or np.max(abs(shifts)/dt)*unit>MAX_STEP_SPEED:
+        return None
+    if abs(sum(shifts))<.12*torso:
+        return None
+    low=max(range(len(samples)),key=lambda i:samples[i][2])
+    rebound=None
+    if 0<low<len(samples)-1 and samples[low][2]-samples[0][2]>=.04*torso:
+        rebound=round(100*(samples[low][2]-samples[-1][2])/torso)
+    return dict(travel=round(abs(sum(shifts))*unit*100),ms=round(1000*(times[-1]-times[0])),
+                rebound=rebound)
+
+
 def support_review(run,events,hz):
     """Describe paired changes during a visible support, without diagnosing strength."""
     if hz<20:
@@ -1340,7 +1364,7 @@ def support_review(run,events,hz):
             foot=m[1]+f[1+2*side]
             if abs(foot-run.metric_positions[i][1]-run.ground_samples[i][1+2*side])*m[2]>.14:
                 continue
-            samples.append((run.times[k],angle,f[8],lengths))
+            samples.append((run.times[k],angle,f[8],lengths,m[1],foot,m[2]))
         if len(samples)<3 or max(np.diff([s[0] for s in samples]))>2.1/hz:
             continue
         if np.any(np.ptp([s[3] for s in samples],axis=0)>.22*run.positions[i][2]):
@@ -1351,7 +1375,8 @@ def support_review(run,events,hz):
         bend=first[1]-bottom[1]
         if drop>.32 or abs(bend)>40:
             continue
-        observations.append(dict(time=round(first[0],2),drop=round(100*drop),bend=round(bend),
+        support=push_motion(samples,run.positions[i][2])
+        observations.append(dict(push=support,time=round(first[0],2),drop=round(100*drop),bend=round(bend),
                                  end=round(samples[-1][0],2),extend=round(samples[-1][1]-first[1])))
     return observations
 
