@@ -23,7 +23,11 @@
         .advice-title { font-weight: bold; color: #2b6cb0; margin-bottom: 8px; display: flex; items: center; }
         .advice-item { font-size: 14px; margin-bottom: 6px; color: #2d3748; }
         .back-btn { display: inline-block; padding: 10px 20px; background: #4a5568; color: white; text-decoration: none; border-radius: 6px; font-weight: bold; }
-    .result-card{overflow-wrap:anywhere}button,a{display:inline-block;padding:14px;font-size:16px}video{max-height:65vh} @media(max-width:650px){.result-card{display:block;padding:14px}body{padding:8px}}</style>
+    .result-card{overflow-wrap:anywhere}button,a{display:inline-block;padding:14px;font-size:16px}video{max-height:65vh} @media(max-width:650px){.result-card{display:block;padding:14px}body{padding:8px}}.video-box.expanded-player{position:fixed!important;inset:0!important;z-index:9999!important;background:#061423;padding:8px;overflow:auto;width:100%;height:100dvh}
+.video-box.expanded-player>video{height:calc(100dvh - 265px);min-height:130px;object-fit:contain}
+.video-box.expanded-player>:not(video):not(.frames){display:none!important}
+.expanded-player .frames{max-width:920px;margin:auto!important}
+</style>
 </head>
 <body><main class="container"><h1 style="font:italic 900 26px Arial">sprint <span style="color:#00765e">navi</span> <small style="font:700 14px system-ui,sans-serif;white-space:nowrap">（スプナビ）</small></h1><h2>解析結果</h2>
 <a href="/">別の動画を分析</a>
@@ -48,7 +52,25 @@ summary{padding:12px 0;color:#006a58;cursor:pointer;font-weight:bold}
 {% if r.trim_end is defined %}<p class="trim-result"><b>解析した区間</b>　元動画の {{'%.2f'|format(r.trim_start)}}〜{{'%.2f'|format(r.trim_end)}}秒</p><small>再生時間と測定時刻は切り取った区間の先頭を0秒として表示します。</small>{% endif %}
 {% if r.compacted %}<p class="compacted-result"><b>動画を軽量化して解析しました</b></p>{% endif %}
 {% if r.retried_tracking %}<p>精細な骨格認識に切り替えて走者を検出しました。</p>{% endif %}
-<video controls playsinline src="{{r.video_url}}"></video>
+<video controls playsinline tabindex="0" src="{{r.video_url}}"></video>
+{% if r.frame_count %}
+<div class="frames" tabindex="0" data-count="{{r.frame_count}}" data-rate="{{r.frame_rate}}" role="group" aria-label="コマ送り" style="background:#102943;color:white;padding:12px;border-radius:12px;margin:6px 0">
+<output style="font-variant-numeric:tabular-nums;font-size:14px">読み込み中…</output>
+<input type="range" min="0" max="{{r.frame_count-1}}" value="0" step="1" aria-label="表示するコマ" style="width:100%;accent-color:#51eac3">
+<div style="display:flex;gap:8px">
+<button type="button" data-step="-1" disabled style="flex:1;touch-action:none;user-select:none">◀ 1コマ戻る</button>
+<button type="button" data-step="1" disabled style="flex:1;touch-action:none;user-select:none">1コマ進む ▶</button>
+</div>
+<div style="display:flex;gap:6px;align-items:center;margin:8px 0;flex-wrap:wrap">
+<button type="button" class="frame-play" style="flex:1;min-width:105px">▶ 再生</button>
+<select aria-label="再生速度" class="frame-speed" style="width:auto;min-height:44px;background:#fff;color:#102943;border-radius:8px;padding:6px">
+<option value=".125">⅛倍速</option><option value=".25">¼倍速</option><option value=".5">½倍速</option><option value=".75">0.75倍速</option><option value="1" selected>等速</option><option value="1.5">1.5倍速</option><option value="2">2倍速</option>
+</select>
+<button type="button" class="frame-expand" aria-label="動画とコマ送りを拡大">拡大</button>
+</div>
+<small style="color:#d0f6ee">長押しで連続送り。PCは動画を選んで E で進む、Shift＋E で戻る。バーは左右キーに対応。</small>
+</div>
+{% endif %}
 <button onclick="removeClip(this)">動画を削除</button>
 <small>30分後に再生期限が切れます。</small>
 <h2>動画の番号から走者を選ぶ</h2>
@@ -432,20 +454,88 @@ function pick(b,index,t){
  const v=card.querySelector('video')
  if(v.hasAttribute('src')){v.pause();v.currentTime=t+.04}
 }
+document.querySelectorAll('.frames').forEach(panel=>{
+ const v=panel.closest('.video-box').querySelector('video')
+ const n=Number(panel.dataset.count),rate=Number(panel.dataset.rate)
+ const bar=panel.querySelector('input'),buttons=panel.querySelectorAll('[data-step]')
+ const output=panel.querySelector('output')
+ let at=0,timer=null,delay=null,held=false
+ function sync(){
+   if(!v.hasAttribute('src')||v.readyState<1)return
+   at=Math.max(0,Math.min(n-1,Math.floor(v.currentTime*rate+.0001)))
+   bar.value=at
+   output.textContent=(at+1)+' / '+n+' コマ　'+(at/rate).toFixed(3)+'秒　'+Number(rate.toFixed(2))+' fps'
+   buttons[0].disabled=at===0
+   buttons[1].disabled=at===n-1
+ }
+ function seek(index){
+   if(!v.hasAttribute('src')||v.readyState<1)return
+   v.stopSupport?.()
+   v.pause()
+   at=Math.max(0,Math.min(n-1,index))
+   v.currentTime=(at+.35)/rate
+   sync()
+ }
+ function stop(){clearTimeout(delay);clearInterval(timer)}
+ const play=panel.querySelector('.frame-play'),speed=panel.querySelector('.frame-speed')
+ const expand=panel.querySelector('.frame-expand'),wrap=panel.parentElement
+ function toggle(){
+   if(v.paused)v.play().catch(()=>{play.textContent='再試行'})
+   else v.pause()
+ }
+ play.onclick=toggle
+ v.addEventListener('play',()=>play.textContent='Ⅱ 一時停止')
+ v.addEventListener('pause',()=>play.textContent='▶ 再生')
+ speed.onchange=()=>{const rate=+speed.value;v.stopSupport?.();v.playbackRate=rate}
+ v.addEventListener('ratechange',()=>speed.value=String(v.playbackRate).replace(/^0[.]/,'.'))
+ function large(on){
+   wrap.classList.toggle('expanded-player',on)
+   expand.textContent=on?'閉じる':'拡大'
+ }
+ expand.onclick=()=>large(!wrap.classList.contains('expanded-player'))
+ wrap.addEventListener('keydown',e=>{
+   if(e.key==='Escape')large(false)
+   if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest('select,input,textarea,[contenteditable]')||!v.hasAttribute('src'))return
+   if(e.key.toLowerCase()==='e'){
+     e.preventDefault();seek(at+(e.shiftKey?-1:1))
+   }else if(e.code==='Space'&&(e.target===panel||e.target===v)){
+     e.preventDefault();toggle()
+   }
+ })
+ v.stopFrames=()=>{stop();large(false);panel.hidden=true}
+ v.seekFrame=seek
+ for(const event of ['loadedmetadata','timeupdate','seeked','pause','ended'])v.addEventListener(event,sync)
+ bar.oninput=()=>seek(+bar.value)
+ buttons.forEach(b=>{
+   const move=()=>seek(at+Number(b.dataset.step))
+   b.onpointerdown=e=>{
+     if(e.button!==0)return
+     stop();held=false;b.setPointerCapture(e.pointerId)
+     delay=setTimeout(()=>{held=true;move();timer=setInterval(()=>{if(b.disabled)stop();else if(!v.seeking)move()},120)},400)
+   }
+   b.onpointerup=b.onpointercancel=b.onlostpointercapture=stop
+   b.oncontextmenu=e=>e.preventDefault()
+   b.onclick=e=>{if(!held||e.detail===0)move();held=false}
+ })
+ window.addEventListener('blur',stop)
+ sync()
+})
 function freezePlant(b,t){
  const v=b.closest('article').querySelector('video')
  if(!v.hasAttribute('src'))return
  v.stopSupport?.()
  v.pause()
- v.currentTime=t+.008
+ if(v.seekFrame)v.seekFrame(Math.round(t*Number(v.closest(".video-box").querySelector(".frames").dataset.rate)))
+ else v.currentTime=t+.008
  v.scrollIntoView({block:'center'})
 }
 function replaySupport(b,start,end){
  const v=b.closest('article').querySelector('video')
  if(!v.hasAttribute('src'))return
  replay(b,Math.max(0,start-.2))
+ const previousSpeed=v.playbackRate
  v.playbackRate=.25
- const reset=()=>{v.playbackRate=1;v.removeEventListener('timeupdate',check);v.removeEventListener('pause',reset);v.stopSupport=null}
+ const reset=()=>{v.playbackRate=previousSpeed;v.removeEventListener('timeupdate',check);v.removeEventListener('pause',reset);v.stopSupport=null}
  const check=()=>{if(v.currentTime>=end+.2){v.pause();reset()}}
  v.stopSupport=reset
  v.addEventListener('timeupdate',check)
@@ -460,11 +550,11 @@ function replay(b,t){
  v.play().catch(()=>{b.textContent='動画の再生ボタンを押してください'})
 }
 async function removeClip(b){
- const v=b.previousElementSibling
+ const v=b.closest('.video-box').querySelector('video')
  try{
  const res=await fetch(v.src,{method:'POST'})
  if(!res.ok)throw Error()
- v.removeAttribute('src');v.load();b.disabled=true;b.textContent='削除しました'
+ v.stopSupport?.();v.stopFrames?.();v.removeAttribute('src');v.load();b.disabled=true;b.textContent='削除しました'
  }catch{b.textContent='削除を再試行'}
 }
 </script></body></html>
