@@ -351,7 +351,7 @@
         $('resultVideo').src=status.video;$('download').href=`${status.video}?download=1`;
         const outputMode=status.output_mode||mode;
         if(outputMode==='profile'){
-          $('resultNote').textContent='真横に近い区間を切り出し、走路の傾きとカメラの動きを補正しました。';
+          $('resultNote').textContent='真横に近い実写の走りを繰り返し、背景を流して追尾映像に合成しました。';
         }else{
         $('resultNote').textContent=outputMode==='natural'?`実写の走りを繰り返して合成した${q==='fast'?'30':'60'}fpsの動画です。`:mode==='natural'?'横向きの骨格を十分に取得できなかったため、元の映像を使った実写追尾に切り替えました。':'元の走りを順番どおりに使い、選手を追うカメラの動きを滑らかにしました。';
         }

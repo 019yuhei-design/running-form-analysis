@@ -231,9 +231,17 @@ def run_job(key,item,anchors,mode,reference,quality,trim):
         if mode=='profile':
             from video_core import profile_section
             update_job(key,stage='真横に近い場面を探しています')
-            section,paths=profile_section(item['source'],paths,window,progress)
-            update_job(key,stage='走路の傾きを補正して追尾中')
-            export_broadcast(item['source'],destination,paths,lambda p:progress(45+p*.55),quality,section)
+            section,refined_paths=profile_section(item['source'],paths,window,progress)
+            update_job(key,stage='横向きの走りをつないで合成中')
+            first,last=section
+            for path,refined in zip(paths,refined_paths):
+                path[first:last]=refined
+            if len(paths)==1:
+                from natural_side import generate_natural
+                generate_natural(item['source'],destination,paths[0],lambda p:progress(45+p*.55),reference,quality,section)
+            else:
+                from group_natural import generate_group_natural
+                generate_group_natural(item['source'],destination,paths,lambda p:progress(45+p*.55),reference,quality,section)
         if mode=='natural':
             try:
                 if len(paths)==1:

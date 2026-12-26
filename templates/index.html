@@ -46,9 +46,9 @@
         <div class="selection-actions"><button type="button" id="all" class="secondary" disabled>全員を選択</button><button type="button" id="clear" class="text-button" disabled>選択を解除</button></div>
         <fieldset class="fieldset compact"><legend>選択方法</legend><label class="choice"><input type="radio" name="scope" value="one" checked><span>選手1人</span></label><label class="choice"><input type="radio" name="scope" value="multi"><span>複数の選手</span></label></fieldset>
         <fieldset class="fieldset"><legend>映像の種類</legend>
-          <label class="choice mode"><input type="radio" name="mode" value="profile" checked><span><strong>真横の区間を追尾</strong><small>選んだ場面の前後から横向きの走りを切り出し、走路の傾きを補正します</small></span></label>
+          <label class="choice mode"><input type="radio" name="mode" value="profile" checked><span><strong>真横追尾・長く合成</strong><small>真横に近い走りをつないで、指定した動画の長さまで再生します</small></span></label>
           <label class="choice mode"><input type="radio" name="mode" value="broadcast"><span><strong>実写追尾</strong><small>指定した区間全体を追尾します</small></span></label>
-          <label class="choice mode"><input type="radio" name="mode" value="natural"><span><strong>真横ビュー生成</strong><small>真横に近い走りを繰り返して合成します</small></span></label>
+          <label class="choice mode"><input type="radio" name="mode" value="natural"><span><strong>真横ビュー・短い周期</strong><small>短い走りを繰り返して合成します</small></span></label>
         </fieldset>
         <fieldset class="fieldset compact"><legend>画質</legend><label class="choice mode"><input type="radio" name="quality" value="smooth" checked><span><strong>なめらか</strong><small>最大60fps・432p</small></span></label><label class="choice mode"><input type="radio" name="quality" value="fast"><span><strong>軽量</strong><small>最大30fps・360p</small></span></label></fieldset>
         <button type="button" id="generate" class="primary" disabled>動画を生成する <span aria-hidden="true">→</span></button>

@@ -215,17 +215,23 @@ def prepare_cycle(source,boxes,first,last,fps,compact=False,sample_rate=18,cache
     return cut,gray,flow,speed
 
 
-def render_cycle(source,boxes,first,last,fps,output_fps=30,cached=None,sample_indices=None):
+def render_cycle(source,boxes,first,last,fps,output_fps=30,cached=None,sample_indices=None,matched_end=False):
     cut,gray,flow,speed=prepare_cycle(source,boxes,first,last,fps,compact=True,sample_rate=15 if output_fps==30 else 30,cached=cached)
     gx,gy=np.meshgrid(np.arange(256,dtype=np.float32),np.arange(270,dtype=np.float32))
     rendered=[]
     positions=(np.asarray(sample_indices,dtype=float)-first)/fps if sample_indices is not None else np.linspace(0,(last-first)/fps,len(cut)-1)
-    positions=np.r_[positions,positions[-1]+max(1/fps,float(np.median(np.diff(positions))))]
+    if matched_end:
+        # The final frame already matches the first in stride phase.
+        # Use one transition into the first frame, without pausing on both.
+        cut[-2]=cut[-1]
+        gray[-2]=gray[-1]
+    else:
+        positions=np.r_[positions,positions[-1]+max(1/fps,float(np.median(np.diff(positions))))]
     frame_count=max(2,round(positions[-1]*output_fps))
     previous=-1;forward=backward=None
     for i in range(frame_count):
         time=i*positions[-1]/frame_count
-        j=min(len(cut)-2,max(0,np.searchsorted(positions,time,side='right')-1))
+        j=min(len(positions)-2,max(0,np.searchsorted(positions,time,side='right')-1))
         phase=(time-positions[j])/max(.001,positions[j+1]-positions[j])
         # Preserve each genuine camera frame. Optical flow is needed only
         # for the newly inserted frames, saving work and avoiding needless
@@ -237,6 +243,14 @@ def render_cycle(source,boxes,first,last,fps,output_fps=30,cached=None,sample_in
         else:
             if previous!=j:
                 forward=flow.calc(gray[j],gray[j+1],None);backward=flow.calc(gray[j+1],gray[j],None);previous=j
+                if matched_end:
+                    # Keep the head and torso intact when the flow follows a
+                    # passing arm. Limit motion there to a rigid translation.
+                    for motion in (forward,backward):
+                        torso=motion[75:115,114:142]
+                        movement=np.clip(np.median(torso,axis=(0,1)),-3,3)
+                        motion[:75]=movement
+                        np.clip(motion,-22,22,out=motion)
             rgba=interpolate_pair(cut[j],cut[j+1],forward,backward,phase,gx,gy)
         rendered.append(np.uint8(np.clip(rgba,0,255)))
     return rendered,speed
@@ -318,18 +332,45 @@ def restore_camera_frames(source,boxes,samples,first,last,fps):
     return indices,[result[i] for i in indices]
 
 
-def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
+def profile_loop(samples,fps):
+    """Match stride phase within the continuous side-on section."""
+    keys=sorted(samples)
+    if len(keys)<6:raise ValueError('横向きの走りを十分に検出できませんでした。')
+    joints=[0,11,12,13,14,15,16,23,24,25,26,27,28,31,32]
+    points={}
+    for i in keys:
+        p=samples[i][7]
+        points[i]=(p[joints]-samples[i][2])/max(1,samples[i][3])
+    choices=[]
+    for a,i in enumerate(keys):
+        for b,j in enumerate(keys[a+1:],a+1):
+            duration=(j-i)/fps
+            if duration<.40 or duration>2.6:continue
+            if (j-i)*min(fps,30)/fps>1.25*(b-a+1):continue
+            error=np.sqrt(np.mean((points[i]-points[j])**2))
+            # Compare the direction of travel as well as the position of the feet.
+            incoming=points[j]-points[keys[b-1]]
+            outgoing=points[keys[a+1]]-points[i]
+            velocity=np.sqrt(np.mean((incoming-outgoing)**2))
+            score=error+.45*velocity-.23*duration
+            choices.append((score,i,j))
+    if not choices:raise ValueError('走りのつなぎ目を検出できませんでした。')
+    _,first,last=min(choices)
+    return first,last
+
+
+def build_cycle(source,boxes,progress,hint,quality,restore_frames=True,section=None):
     """Find and extract a gait cycle in one inference pass."""
-    if hint is None:
+    if hint is None and section is None:
         first,last,fps,count=find_cycle(source,boxes,progress,hint,quality)
         cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60)
         return first,last,fps,count,cycle,speed
     cap=cv2.VideoCapture(str(source));fps=cap.get(cv2.CAP_PROP_FPS) or 30;count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     radius=1.8 if quality=='fast' else (1.75 if restore_frames else 1.25)
-    start=max(0,hint-round(radius*fps));end=min(count,hint+round(radius*fps)+1)
+    start,end=section or (max(0,hint-round(radius*fps)),min(count,hint+round(radius*fps)+1))
     # 60fps output uses interpolation; pose estimation need not run 60 times
     # per second. Reusing masks avoids a second expensive inference pass.
-    sample_rate=min(fps,15)
+    sample_rate=min(fps,30 if section else 15)
     sample_count=max(2,round((end-start)*sample_rate/fps))
     indices=set(np.round(np.linspace(start,end-1,sample_count)).astype(int))
     poses=[None]*count;samples={}
@@ -353,8 +394,16 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True):
                     alpha=np.uint8(np.clip(result.segmentation_masks[0].numpy_view().copy().squeeze(),0,1)*255)
                     facing=p[0,0]-np.mean(p[[7,8],0])
                     samples[index]=(photo,isolate_runner(alpha,p),hip,np.linalg.norm(hip-shoulder),np.max(p[[27,28,29,30,31,32],1]),p[[29,30,31,32]],facing)
+                    if section:samples[index]+= (p,)
                 if index%5==0:progress(70*(index-start+1)/max(1,end-start))
     finally:cap.release()
+    if section:
+        first,last=profile_loop(samples,fps)
+        sample_indices=[i for i in sorted(samples) if first<=i<=last]
+        cached=[samples[i][:7] for i in sample_indices]
+        del samples
+        cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60,cached,sample_indices,matched_end=True)
+        return first,last,fps,count,cycle,speed
     try:first,last=select_cycle(poses,fps)
     except (ValueError,RuntimeError) as exc:
         if quality=='smooth':
@@ -410,8 +459,8 @@ def track_scroller(tile,size=SIZE):
     return render
 
 
-def generate_natural(source,destination,boxes=None,progress=lambda _:None,hint=None,quality='fast'):
-    first,last,fps,count,cycle,speed=build_cycle(source,boxes,lambda value:progress(value*.5),hint,quality)
+def generate_natural(source,destination,boxes=None,progress=lambda _:None,hint=None,quality='fast',section=None):
+    first,last,fps,count,cycle,speed=build_cycle(source,boxes,lambda value:progress(value*.5),hint,quality,section=section)
     center=(first+last)//2
     _,_,_,background,original_points=reference_image(source,center,None if boxes is None else boxes[center],boxes)
     output_fps=30 if quality=='fast' else 60
@@ -447,7 +496,8 @@ def generate_natural(source,destination,boxes=None,progress=lambda _:None,hint=N
                 area=frame[y:y+rgba.shape[0],x:x+rgba.shape[1]]
                 inverse=cv2.cvtColor(255-rgba[:,:,3],cv2.COLOR_GRAY2BGR)
                 area[:]=cv2.add(cv2.multiply(area,inverse,scale=1/255),rgba[:,:,:3])
-            cv2.putText(frame,'AI SIDE VIEW / REPEATED GAIT',(round(22*ratio),round(32*ratio)),cv2.FONT_HERSHEY_SIMPLEX,.55*ratio,(245,245,245),1 if quality=='fast' else 2,cv2.LINE_AA)
+            if section is None:
+                cv2.putText(frame,'AI SIDE VIEW / REPEATED GAIT',(round(22*ratio),round(32*ratio)),cv2.FONT_HERSHEY_SIMPLEX,.55*ratio,(245,245,245),1 if quality=='fast' else 2,cv2.LINE_AA)
             write(frame)
             if i%10==0:
                 progress(55+43*(i+1)/n)

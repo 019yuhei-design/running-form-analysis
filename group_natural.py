@@ -55,12 +55,12 @@ def place_runner(frame,rgba,x,ground,scale):
     area[:]=cv2.add(cv2.multiply(area,inverse,scale=1/255),warped[:,:,:3])
 
 
-def generate_group_natural(source,destination,paths,progress=lambda _:None,hint=None,quality='fast'):
+def generate_group_natural(source,destination,paths,progress=lambda _:None,hint=None,quality='fast',section=None):
     with tempfile.TemporaryDirectory() as cache:
-        return _generate_group(source,destination,paths,progress,hint,Path(cache),quality)
+        return _generate_group(source,destination,paths,progress,hint,Path(cache),quality,section)
 
 
-def _generate_group(source,destination,paths,progress,hint,cache,quality):
+def _generate_group(source,destination,paths,progress,hint,cache,quality,section):
     if not 2<=len(paths)<=MAX_RUNNERS:
         raise ValueError('2～8人の選手を指定してください。')
     count=min(len(path) for path in paths)
@@ -69,7 +69,7 @@ def _generate_group(source,destination,paths,progress,hint,cache,quality):
     output_fps=30 if quality=='fast' else 60
     for i,path in enumerate(paths):
         try:
-            first,last,fps,_,frames,speed=build_cycle(source,path,lambda p,i=i:progress((i+p/100)/len(paths)*56),hint,quality,restore_frames=len(paths)<=2)
+            first,last,fps,_,frames,speed=build_cycle(source,path,lambda p,i=i:progress((i+p/100)/len(paths)*56),hint,quality,restore_frames=len(paths)<=2,section=section)
             filename=cache/f'runner-{i}.npy'
             np.save(filename,np.asarray(frames,dtype=np.uint8))
             del frames
@@ -106,7 +106,7 @@ def _generate_group(source,destination,paths,progress,hint,cache,quality):
                 blend=source_index-left
                 for k in depth_order:
                     first,last,cycle,_=cycles[k]
-                    j=round((source_index-first)*len(cycle)/(last-first))%len(cycle)
+                    j=(i-round(first*output_fps/fps))%len(cycle) if section else round((source_index-first)*len(cycle)/(last-first))%len(cycle)
                     rgba=cycle[j]
                     x=xout[k,left]*(1-blend)+xout[k,right]*blend
                     s=scale[k,left]*(1-blend)+scale[k,right]*blend
