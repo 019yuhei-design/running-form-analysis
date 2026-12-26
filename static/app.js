@@ -350,7 +350,7 @@
       if(status.state==='done'){
         $('resultVideo').src=status.video;$('download').href=`${status.video}?download=1`;
         const outputMode=status.output_mode||mode;
-        $('resultNote').textContent=outputMode==='natural'?`実写の走りを繰り返して合成した${q==='fast'?'30':'60'}fpsの動画です。`:mode==='natural'?'横向きの骨格を十分に取得できなかったため、元の映像を使った実写追尾に切り替えました。':'元の実写を選手に合わせて補正した動画です。';
+        $('resultNote').textContent=outputMode==='natural'?`実写の走りを繰り返して合成した${q==='fast'?'30':'60'}fpsの動画です。`:mode==='natural'?'横向きの骨格を十分に取得できなかったため、元の映像を使った実写追尾に切り替えました。':'元の走りを順番どおりに使い、選手を追うカメラの動きを滑らかにしました。';
         $('resultPanel').hidden=false;$('resultPanel').scrollIntoView({behavior:'smooth',block:'start'});message('完成しました。動画を再生・保存できます。');return;
       }
       await new Promise(resolve=>setTimeout(resolve,1500));
