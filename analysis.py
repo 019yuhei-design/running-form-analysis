@@ -422,7 +422,10 @@ class Run:
                                     ground_events=ground_events,ground_feet=self.foot_samples,knee_times=[t for value,t in knees],
                                     arm_times=self.arm_times,elbow_samples=self.elbow_samples if condition!="other" else ())
         model_height = estimate_model_height(self.height_samples)
-        return dict(launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
+        cycle = None
+        if not directional and condition!="other":
+            cycle=cycle_step(self.metric_positions,self.positions,projections,hz)
+        return dict(cycle=cycle,launch=launch,auto_stride=stride,directional=directional,side_reference=side_reference,instant=instant,direction_method=direction_method,contacts=contacts,stride_reason=reason,stride_uncertain=stride_uncertain,stride_disagreement=stride_disagreement,stride_method=method,posture=posture,training=training,steps=steps,model_height=model_height,tips=feedback(self.angles,self.times,hz,condition,coach),
                     number=self.number,start=round(self.start,2),duration=round(self.times[-1]-self.start+1/hz,2),
                     lost=self.tracker.lost,detected=n,ready=ready,
                     lean=round(float(mid),1),spread=round(float(hi-lo),1),
@@ -1253,6 +1256,52 @@ def pose_metres_per_pixel(world, xy, pose=None):
     return median
 
 
+def cycle_step(metrics, positions, views, hz):
+    """Estimate travel between alternating leg extensions, not landing locations."""
+    if hz < 12:
+        return None
+    peaks, estimates = [], []
+    for m,p,v in zip(metrics,positions,views):
+        if m is None or abs(m[3])<.42:
+            continue
+        if not peaks or peaks[-1][-1][0][3]*m[3]<0 or m[0]-peaks[-1][-1][0][0]>3.2/hz:
+            peaks.append([])
+        peaks[-1].append((m,p,v))
+    for a,b in zip(peaks,peaks[1:]):
+        if min(len(a),len(b))<3:
+            continue
+        def peak(group):
+            return max(group,key=lambda item:abs(item[0][3]))[0]
+        x,y=peak(a),peak(b)
+        dt=y[0]-x[0]
+        if x[3]*y[3]>=0 or not .15<=dt<=.43:
+            continue
+        rows=[(m,p,v) for m,p,v in zip(metrics,positions,views) if m and x[0]<=m[0]<=y[0]]
+        angles=[v for m,p,v in rows if v is not None]
+        if len(angles)<max(3,len(rows)*.5) or np.median(angles)<.76:
+            continue
+        if any(m[4]!=x[4] or p[2]<14 for m,p,v in rows) or np.median([p[4] for m,p,v in rows])>.45:
+            continue
+        arr=np.array([m for m,p,v in rows])
+        scale=np.median(arr[:,2])
+        if scale<=0 or np.ptp(arr[:,2])>.42*scale or np.max(np.diff(arr[:,0]))>3.2/hz:
+            continue
+        shifts=np.diff(arr[:,1])*scale
+        if np.max(np.abs(shifts)/np.diff(arr[:,0]))>MAX_STEP_SPEED*1.5 or abs(sum(shifts))<.85*sum(abs(shifts)):
+            continue
+        length=abs(sum(shifts))/np.median(angles)
+        if .25<=length<=3 and length/dt<=MAX_STEP_SPEED:
+            estimates.append((float(length),x[0],y[0]))
+    if not estimates:
+        return None
+    mid=float(np.median([e[0] for e in estimates]))
+    good=[e for e in estimates if abs(e[0]-mid)<=.20*mid]
+    if len(good)<=len(estimates)/2:
+        return None
+    value,start,end=min(good,key=lambda e:abs(e[0]-mid))
+    return dict(value=round(value,2),start=round(start,2),end=round(end,2))
+
+
 def automatic_stride(samples, hz):
     """Use alternating ankle crossings, corrected hip motion and AI metric scale."""
     if hz<12:
@@ -1352,6 +1401,13 @@ def observations(poses,frame):
         if not duplicate:
             found.append((tracker,match))
     return sorted(found,key=lambda item:item[0].last[0][0])
+
+
+def matches_target(obs,previous,predicted):
+    center,size,_=obs.last
+    scale=previous.last[1]
+    return (.75<size/scale<1.33 and np.linalg.norm(center-predicted)<.62*scale
+            and np.linalg.norm(obs.color-previous.color)<45)
 
 
 def track_frame(runs,poses,frame,t,group):
@@ -1466,9 +1522,20 @@ def check_side_window(run,entry,path,start,offset,hz,condition,deadline,region):
                 distances.append(np.linalg.norm((old[torso]-joints[torso]).mean(axis=0))/scale)
         if len(distances)>=max(6,hz*.35) and np.percentile(distances,90)<.55:
             matches.append(candidate)
-    if len(matches)!=1 or not matches[0]["directional"] or matches[0]["stride_disagreement"]:
+    if len(matches)!=1 or matches[0]["stride_disagreement"]:
         return
     measured=matches[0]
+    if not measured["directional"]:
+        if entry.get("cycle") or not measured.get("cycle"):
+            return
+        entry["cycle"]=dict(measured["cycle"])
+        for key in ("start","end"):
+            entry["cycle"][key]=round(entry["cycle"][key]+offset,2)
+        entry["retry_window"]=round(offset,2)
+        if measured["model_height"]:
+            entry["model_height"]=measured["model_height"]
+        return True
+    entry["cycle"]=None
     for key in ("directional","direction_method","contacts","auto_stride","stride_disagreement","stride_reason","side_reference"):
         entry[key]=measured[key]
     entry["stride_uncertain"]=True
@@ -1529,6 +1596,8 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
         camera_offset = np.zeros(2)
         camera_segment = 0
         target_center=None
+        target_velocity=np.zeros(2)
+        target_misses=0
         template=None
         with vision.PoseLandmarker.create_from_options(opts) as detector:
             i = 0
@@ -1560,6 +1629,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                         template=img[y-radius:y+radius,x-radius:x+radius].copy()
                     else:
                         target_matched=False
+                        previous_target=target_center.copy()
                         search=max(36,round(w*.075))
                         x0=max(0,x-search);y0=max(0,y-search)
                         x1=min(w,x+search);y1=min(h,y+search)
@@ -1569,6 +1639,10 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                             if score<.23:
                                 target_center=np.asarray([x0+loc[0]+radius,y0+loc[1]+radius])
                                 target_matched=True
+                                target_velocity=.55*target_velocity+.45*(target_center-previous_target)/(1+target_misses)
+                                target_misses=0
+                        if not target_matched:
+                            target_misses+=1
                     x,y=target_center.astype(int)
                     cw,ch=min(w,max(100,int(w*.32))),min(h,max(100,int(h*.42)))
                     left=max(0,min(w-cw,x-cw//2));top=max(0,min(h-ch,y-ch//2))
@@ -1593,6 +1667,21 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
                         if min(pose[k].visibility for k in (11,12,23,24))>=.5 and torso>=8 and distance<max(15,torso*.75):
                             candidates.append((distance,index))
                     candidates.sort()
+                    # Bridge a brief template dropout only with unique pose, colour and motion agreement.
+                    if not target_matched and run.times and run.tracker.last is not None and count*step/fps-run.times[-1]<=.24:
+                        tr=run.tracker
+                        predicted=target_center+target_velocity*target_misses
+                        recovered=[]
+                        for j,pose in enumerate(poses):
+                            obs=Tracker(predicted/[w,h])
+                            if obs.select([pose],frame) and matches_target(obs,tr,predicted):
+                                recovered.append((j,obs))
+                        if len(recovered)==1:
+                            j,obs=recovered[0]
+                            target_center=obs.last[0]
+                            target_misses=0
+                            target_matched=True
+                            candidates=[(0,j)]
                     if target_matched and candidates and (len(candidates)==1 or candidates[1][0]-candidates[0][0]>8):
                         index=candidates[0][1]
                         run.tracker.point=target_center/[w,h]
@@ -1678,7 +1767,7 @@ def analyze_video(path, outpath, point, start, condition, deadline, fast=True, e
             raise NoRunnerDetected("追跡できませんでした。全身が大きく映る場面を切り取るか、軽量化をオフにして再試行してください。")
         if outpath is None:
             return [(e,runs[e["number"]-1]) for e in entries]
-        if fast and not short_clip and not high_res and target is None:
+        if fast and not short_clip and not high_res:
             for entry in sorted(entries,key=lambda e:-e["detected"])[:2]:
                 retry_side_window(runs[entry["number"]-1],entry,path,start,hz,condition,deadline,region)
         for entry in entries:

@@ -5,6 +5,27 @@ from analysis import Tracker, coaching
 from app import app
 
 
+class RecoveryTest(unittest.TestCase):
+    def test_cycle_and_camera_cut(self):
+        from analysis import cycle_step
+        m=[(i/25,10*i,.025,x,0) for i,x in enumerate([.5,.8,1,.7,.2,-.2,-.6,-.9,-1,-.7])]
+        p=[(0,0,24,0,.2)]*len(m)
+        self.assertEqual(cycle_step(m,p,[1]*10,25)["value"],1.5)
+        self.assertIsNone(cycle_step(m,p,[.35]*10,25))
+        self.assertIsNone(cycle_step([(t,0,k,x,c) for t,_,k,x,c in m],p,[1]*10,25))
+        m[-2]=(*m[-2][:4],1)
+        self.assertIsNone(cycle_step(m,p,[1]*10,25))
+
+    def test_recover_target(self):
+        from analysis import matches_target
+        point=np.array([50,50])
+        tr=SimpleNamespace(last=(point,25,None),color=np.zeros(3))
+        self.assertTrue(matches_target(tr,tr,point+3))
+        self.assertFalse(matches_target(tr,tr,point+30))
+        other=SimpleNamespace(last=tr.last,color=np.full(3,100))
+        self.assertFalse(matches_target(other,tr,point))
+
+
 class StartTest(unittest.TestCase):
     def test_windows(self):
         from analysis import start_analysis
