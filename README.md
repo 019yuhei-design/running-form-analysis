@@ -4,6 +4,7 @@
 
 ## アプリを開く
 
+- [スプナビ公式紹介ページ｜定点撮影のコツと走り方分析の見方](https://sprint-navi-guide.onrender.com/)
 - [走り方分析アプリ sprint navi（スプナビ）公式サイト](https://sprintnavi.onrender.com/)
 - [撮影方法と使い方](https://sprintnavi.onrender.com/guide)
 
