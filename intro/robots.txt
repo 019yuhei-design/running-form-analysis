@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://sprint-navi-guide.onrender.com/sitemap.xml
