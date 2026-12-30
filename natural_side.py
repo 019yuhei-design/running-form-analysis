@@ -138,17 +138,22 @@ def cutouts(source,boxes,first,last,fps,compact=False,sample_rate=18):
     return finish_cutouts(samples,first,last,fps,compact)
 
 
-def finish_cutouts(samples,first,last,fps,compact):
+def finish_cutouts(samples,first,last,fps,compact,landmarks=None):
     if len(samples)<6:
         raise RuntimeError('走りの周期が短すぎます。')
     hips=np.array([s[2] for s in samples])
     torsos=gaussian_filter1d(np.array([s[3] for s in samples]),1.3)
+    if landmarks is not None:
+        # Keep camera scale constant across the loop. A fluctuating torso
+        # estimate otherwise makes the whole runner pulse in size.
+        torsos[:]=np.median(torsos)
     scales=100/np.maximum(torsos,15)
     foot_offsets=np.array([(s[4]-s[2][1])*scales[i] for i,s in enumerate(samples)])
     ground_offset=float(np.quantile(foot_offsets,.9))
     support=gaussian_filter1d(maximum_filter1d(foot_offsets,size=3,mode='nearest'),1.0)
     cut=[]
-    for i,(photo,alpha,hip,_,_,_,_) in enumerate(samples):
+    for i,sample in enumerate(samples):
+        photo,alpha,hip=sample[:3]
         scale=scales[i]
         hip_y=440-ground_offset-np.clip(support[i]-ground_offset,-12,12)
         matrix=np.float32([[scale,0,256-scale*hips[i,0]],[0,scale,hip_y-scale*hips[i,1]]])
@@ -156,6 +161,8 @@ def finish_cutouts(samples,first,last,fps,compact):
         rgba=np.dstack([photo.astype(np.float32)*alpha[:,:,None],alpha*255])
         if compact:
             matrix*=.5
+            if landmarks is not None:
+                landmarks.append(cv2.transform(samples[i][7][None,:,:],matrix)[0])
             cut.append(np.uint8(np.clip(cv2.warpAffine(rgba,matrix,(256,270),flags=cv2.INTER_LINEAR),0,255)))
         else:
             cut.append(cv2.warpAffine(rgba,matrix,(512,540),flags=cv2.INTER_LINEAR))
@@ -202,11 +209,11 @@ def interpolate_pair(a,b,forward,backward,t,grid_x,grid_y):
     return np.concatenate([color,primary[:,:,3:4]],axis=2)
 
 
-def prepare_cycle(source,boxes,first,last,fps,compact=False,sample_rate=18,cached=None):
+def prepare_cycle(source,boxes,first,last,fps,compact=False,sample_rate=18,cached=None,landmarks=None):
     if cached is None:
         cut,speed=cutouts(source,boxes,first,last,fps,compact=compact,sample_rate=sample_rate)
     else:
-        cut,speed=finish_cutouts(cached,first,last,fps,compact)
+        cut,speed=finish_cutouts(cached,first,last,fps,compact,landmarks)
     # Keep the last real image and interpolate the transition to the first.
     # Replacing the endpoint used to introduce a sudden broken stride.
     cut.append(cut[0].copy())
@@ -215,8 +222,30 @@ def prepare_cycle(source,boxes,first,last,fps,compact=False,sample_rate=18,cache
     return cut,gray,flow,speed
 
 
+def joint_warp(image,source,target,gx,gy):
+    """Move each limb with its own joints, keeping the head rigid."""
+    grid=np.stack((gx[::4,::4],gy[::4,::4]),axis=-1)
+    displacement=np.zeros_like(grid)
+    weights=np.zeros(grid.shape[:2],np.float32)
+    for a,b in [(11,12),(11,23),(12,24),(23,24),(11,13),(13,15),(12,14),(14,16),
+                (23,25),(25,27),(27,31),(24,26),(26,28),(28,32)]:
+        axis=target[b]-target[a]
+        u=np.clip(((grid-target[a])@axis)/max(1,axis@axis),0,1)
+        delta=grid-target[a]-u[:,:,None]*axis
+        weight=1/(9+np.sum(delta*delta,axis=2))**2
+        shift=source[a]-target[a]+u[:,:,None]*((source[b]-target[b])-(source[a]-target[a]))
+        displacement+=weight[:,:,None]*shift
+        weights+=weight
+    displacement/=np.maximum(weights[:,:,None],1e-12)
+    head=np.linalg.norm(grid-target[0],axis=2)<24
+    displacement[head]=source[0]-target[0]
+    displacement=cv2.resize(displacement,gx.shape[::-1],interpolation=cv2.INTER_LINEAR)
+    return cv2.remap(image,gx+displacement[:,:,0],gy+displacement[:,:,1],cv2.INTER_LINEAR)
+
+
 def render_cycle(source,boxes,first,last,fps,output_fps=30,cached=None,sample_indices=None,matched_end=False):
-    cut,gray,flow,speed=prepare_cycle(source,boxes,first,last,fps,compact=True,sample_rate=15 if output_fps==30 else 30,cached=cached)
+    landmarks=[] if matched_end else None
+    cut,gray,flow,speed=prepare_cycle(source,boxes,first,last,fps,compact=True,sample_rate=15 if output_fps==30 else 30,cached=cached,landmarks=landmarks)
     gx,gy=np.meshgrid(np.arange(256,dtype=np.float32),np.arange(270,dtype=np.float32))
     rendered=[]
     positions=(np.asarray(sample_indices,dtype=float)-first)/fps if sample_indices is not None else np.linspace(0,(last-first)/fps,len(cut)-1)
@@ -225,6 +254,7 @@ def render_cycle(source,boxes,first,last,fps,output_fps=30,cached=None,sample_in
         # Use one transition into the first frame, without pausing on both.
         cut[-2]=cut[-1]
         gray[-2]=gray[-1]
+        landmarks[-1]=landmarks[0]
     else:
         positions=np.r_[positions,positions[-1]+max(1/fps,float(np.median(np.diff(positions))))]
     frame_count=max(2,round(positions[-1]*output_fps))
@@ -240,17 +270,25 @@ def render_cycle(source,boxes,first,last,fps,output_fps=30,cached=None,sample_in
             rgba=cut[j]
         elif phase>.92:
             rgba=cut[j+1]
+        elif matched_end:
+            a,b=landmarks[j],landmarks[j+1]
+            target=a*(1-phase)+b*phase
+            left=joint_warp(cut[j],a,target,gx,gy)
+            right=joint_warp(cut[j+1],b,target,gx,gy)
+            # Use one silhouette for occluded limbs. Combining both outlines
+            # produces a second arm or shoe whenever the alignment is imperfect.
+            primary,other=(left,right) if phase<=.5 else (right,left)
+            rgba=primary.copy()
+            common=(primary[:,:,3]>180)&(other[:,:,3]>180)
+            rgba[common]=cv2.addWeighted(primary,.7,other,.3,0)[common]
+            for foot in (27,28,31,32):
+                x,y=np.rint(target[foot]).astype(int)
+                region=np.s_[max(0,y-9):max(0,y+10),max(0,x-9):max(0,x+10)]
+                if primary[region][...,3].sum()<.35*other[region][...,3].sum():
+                    rgba[region]=other[region]
         else:
             if previous!=j:
                 forward=flow.calc(gray[j],gray[j+1],None);backward=flow.calc(gray[j+1],gray[j],None);previous=j
-                if matched_end:
-                    # Keep the head and torso intact when the flow follows a
-                    # passing arm. Limit motion there to a rigid translation.
-                    for motion in (forward,backward):
-                        torso=motion[75:115,114:142]
-                        movement=np.clip(np.median(torso,axis=(0,1)),-3,3)
-                        motion[:75]=movement
-                        np.clip(motion,-22,22,out=motion)
             rgba=interpolate_pair(cut[j],cut[j+1],forward,backward,phase,gx,gy)
         rendered.append(np.uint8(np.clip(rgba,0,255)))
     return rendered,speed
@@ -274,64 +312,6 @@ def find_cycle(source,boxes,progress,hint=None,quality='fast'):
     return first,last,fps,count
 
 
-def restore_camera_frames(source,boxes,samples,first,last,fps):
-    """Fill the gaps between AI masks using the real intervening photographs.
-
-    Pose inference remains at 15fps, while the extracted foreground retains
-    up to 30 real camera frames per second before 60fps interpolation.
-    """
-    keys=[i for i in sorted(samples) if first<=i<=last]
-    target_count=max(2,round((last-first)*min(fps,30)/fps)+1)
-    wanted=set(np.round(np.linspace(first,last,target_count)).astype(int))
-    wanted.update(keys)
-    result={i:samples[i] for i in keys}
-    flow=cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
-    grid_x,grid_y=np.meshgrid(np.arange(256,dtype=np.float32),np.arange(256,dtype=np.float32))
-    gray_cache={i:cv2.resize(cv2.cvtColor(samples[i][0],cv2.COLOR_BGR2GRAY),(256,256)) for i in keys}
-    mask_cache={i:cv2.resize(samples[i][1],(256,256),interpolation=cv2.INTER_AREA) for i in keys}
-    cap=cv2.VideoCapture(str(source));cap.set(cv2.CAP_PROP_POS_FRAMES,first)
-    try:
-        for index in range(first,last+1):
-            ok,frame=cap.read()
-            if not ok:break
-            if index not in wanted or index in result:continue
-            position=np.searchsorted(keys,index)
-            if position==0 or position==len(keys):continue
-            before,after=keys[position-1],keys[position]
-            if (after-before)/fps>.20:continue
-            fraction=(index-before)/(after-before)
-            photo=region(frame,boxes[index]) if boxes is not None else cv2.resize(frame,(512,512))
-            gray=cv2.resize(cv2.cvtColor(photo,cv2.COLOR_BGR2GRAY),(256,256))
-            masks=[];errors=[]
-            for key in (before,after):
-                motion=flow.calc(gray,gray_cache[key],None)
-                map_x=grid_x+motion[:,:,0];map_y=grid_y+motion[:,:,1]
-                mask=cv2.remap(mask_cache[key],map_x,map_y,cv2.INTER_LINEAR)
-                aligned=cv2.remap(gray_cache[key],map_x,map_y,cv2.INTER_LINEAR)
-                foreground=mask>128
-                error=float(np.mean(cv2.absdiff(gray,aligned)[foreground])) if foreground.any() else 255.
-                masks.append(mask);errors.append(error)
-            # A whole silhouette from the better aligned neighbour is safer
-            # than averaging two conflicting arms or legs into ghosts.
-            primary=int(errors[1]+(1-fraction)*8<errors[0]+fraction*8)
-            best=masks[primary];other=masks[1-primary]
-            foreground=best>128;other_foreground=other>128
-            agreement=np.count_nonzero(foreground&other_foreground)/max(1,np.count_nonzero(foreground|other_foreground))
-            if errors[primary]>24 or agreement<.52:
-                # An unreliable propagated mask is more distracting than a
-                # normal motion-interpolated frame. Omit that photograph.
-                continue
-            mixed=cv2.addWeighted(best,.8,other,.2,0)
-            mask=np.where((best>32)&(other>32),mixed,best).astype(np.uint8)
-            alpha=cv2.resize(mask,(512,512),interpolation=cv2.INTER_LINEAR)
-            a,b=samples[before],samples[after]
-            geometry=[a[j]*(1-fraction)+b[j]*fraction for j in range(2,len(a))]
-            result[index]=(photo,alpha,*geometry)
-    finally:cap.release()
-    indices=sorted(result)
-    return indices,[result[i] for i in indices]
-
-
 def profile_loop(samples,fps):
     """Match stride phase within the continuous side-on section."""
     keys=sorted(samples)
@@ -352,7 +332,7 @@ def profile_loop(samples,fps):
             incoming=points[j]-points[keys[b-1]]
             outgoing=points[keys[a+1]]-points[i]
             velocity=np.sqrt(np.mean((incoming-outgoing)**2))
-            score=error+.45*velocity-.23*duration
+            score=error+.45*velocity-.14*duration
             choices.append((score,i,j))
     if not choices:raise ValueError('走りのつなぎ目を検出できませんでした。')
     _,first,last=min(choices)
@@ -368,8 +348,7 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True,section=N
     cap=cv2.VideoCapture(str(source));fps=cap.get(cv2.CAP_PROP_FPS) or 30;count=int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     radius=1.8 if quality=='fast' else (1.75 if restore_frames else 1.25)
     start,end=section or (max(0,hint-round(radius*fps)),min(count,hint+round(radius*fps)+1))
-    # 60fps output uses interpolation; pose estimation need not run 60 times
-    # per second. Reusing masks avoids a second expensive inference pass.
+    # Refine the short cycle on real camera frames before interpolating.
     sample_rate=min(fps,30 if section else 15)
     sample_count=max(2,round((end-start)*sample_rate/fps))
     indices=set(np.round(np.linspace(start,end-1,sample_count)).astype(int))
@@ -400,7 +379,7 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True,section=N
     if section:
         first,last=profile_loop(samples,fps)
         sample_indices=[i for i in sorted(samples) if first<=i<=last]
-        cached=[samples[i][:7] for i in sample_indices]
+        cached=[samples[i] for i in sample_indices]
         del samples
         cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60,cached,sample_indices,matched_end=True)
         return first,last,fps,count,cycle,speed
@@ -411,12 +390,12 @@ def build_cycle(source,boxes,progress,hint,quality,restore_frames=True,section=N
             cycle,speed=render_cycle(source,boxes,first,last,fps,60)
             return first,last,fps,count,cycle,speed
         raise RuntimeError('横から映っている場面で選手を選び直してください。') from exc
+    if quality=='smooth':
+        del samples
+        return build_cycle(source,boxes,progress,hint,quality,restore_frames,section=(first,last+1))
     sample_indices=[i for i in sorted(samples) if first<=i<=last]
     samples={i:samples[i] for i in sample_indices}
     cached=[samples[i] for i in sample_indices]
-    if quality=='smooth' and restore_frames:
-        progress(40)
-        sample_indices,cached=restore_camera_frames(source,boxes,samples,first,last,fps)
     cycle,speed=render_cycle(source,boxes,first,last,fps,30 if quality=='fast' else 60,cached,sample_indices)
     return first,last,fps,count,cycle,speed
 
